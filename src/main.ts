@@ -37,6 +37,9 @@ if (isTauri) {
 
 const app = mount(App, { target: document.getElementById('app')! });
 
+// Замеры интерфейса (scripts/bench-library.mjs): модуль грузится только по этому вызову.
+(window as unknown as { __burmaBench: () => Promise<unknown> }).__burmaBench = () => import('./lib/bench');
+
 // Окно создаётся скрытым. В скрытом WebView requestAnimationFrame тормозится, поэтому ждём
 // только данных (не дольше PRELOAD_LIMIT_MS) и применения изменений Svelte.
 await Promise.race([preload, new Promise((resolve) => setTimeout(resolve, PRELOAD_LIMIT_MS))]);

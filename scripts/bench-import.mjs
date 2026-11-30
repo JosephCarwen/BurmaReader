@@ -19,15 +19,8 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { parseArgs } from './bench-common.mjs';
 
-function parseArgs(argv) {
-  const out = {};
-  for (let i = 0; i < argv.length; i++) {
-    const m = /^--([\w-]+)$/.exec(argv[i]);
-    if (m) out[m[1]] = argv[i + 1] === undefined || argv[i + 1].startsWith('--') ? true : argv[++i];
-  }
-  return out;
-}
 
 const args = parseArgs(process.argv.slice(2));
 const count = Number(args.count ?? 1000);

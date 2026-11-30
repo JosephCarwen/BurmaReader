@@ -12,28 +12,15 @@
  *
  * Сначала соберите release: npx tauri build --no-bundle
  */
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createInterface } from 'node:readline';
-import { promisify } from 'node:util';
-
-const execFileAsync = promisify(execFile);
-
-function parseArgs(argv) {
-  const out = {};
-  for (let i = 0; i < argv.length; i++) {
-    const m = /^--([\w-]+)$/.exec(argv[i]);
-    if (m) out[m[1]] = argv[i + 1]?.startsWith('--') ? true : (argv[++i] ?? true);
-  }
-  return out;
-}
+import { killTree, measureMemory, parseArgs, sleep, stats, waitReady } from './bench-common.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const exe = resolve(args.exe ?? 'src-tauri/target/release/burmareader.exe');
 const runs = Number(args.runs ?? 10);
 const idleMs = Number(args.idle ?? 4000);
-const READY_TIMEOUT_MS = 20_000;
 
 if (process.platform !== 'win32') {
   console.error('Скрипт рассчитан на Windows (WebView2).');
@@ -42,79 +29,6 @@ if (process.platform !== 'win32') {
 if (!existsSync(exe)) {
   console.error(`Не найден ${exe}. Соберите release: npx tauri build --no-bundle`);
   process.exit(1);
-}
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function waitReady(child) {
-  return new Promise((resolvePromise, reject) => {
-    const timer = setTimeout(() => reject(new Error('окно не сообщило о готовности')), READY_TIMEOUT_MS);
-    const lines = createInterface({ input: child.stdout });
-    lines.on('line', (line) => {
-      if (!line.startsWith('BURMA_READY ')) return;
-      const fields = Object.fromEntries(
-        line
-          .slice('BURMA_READY '.length)
-          .split(' ')
-          .map((kv) => kv.split('='))
-          .map(([k, v]) => [k, Number(v)]),
-      );
-      clearTimeout(timer);
-      resolvePromise({
-        epochMs: fields.epoch_ms,
-        sinceStartMs: fields.since_start_ms,
-        phases: {
-          beforeMain: 0, // заполняется ниже, когда известен момент spawn()
-          webview: fields.webview_ms,
-          load: fields.load_ms,
-          mount: fields.mount_ms,
-          ipcShow: fields.ipc_show_ms,
-        },
-      });
-    });
-    child.once('exit', (code) => reject(new Error(`процесс завершился с кодом ${code}`)));
-  });
-}
-
-const MEMORY_PS = `
-$root = [int]$args[0]
-$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId
-$ids = New-Object 'System.Collections.Generic.HashSet[int]'
-[void]$ids.Add($root)
-do {
-  $added = 0
-  foreach ($p in $all) {
-    if ($ids.Contains([int]$p.ParentProcessId) -and -not $ids.Contains([int]$p.ProcessId)) {
-      [void]$ids.Add([int]$p.ProcessId); $added++
-    }
-  }
-} while ($added -gt 0)
-@(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process |
-  Where-Object { $ids.Contains([int]$_.IDProcess) } |
-  Select-Object IDProcess, Name, WorkingSetPrivate, WorkingSet, PrivateBytes) | ConvertTo-Json -Compress
-`;
-
-async function measureMemory(pid) {
-  const { stdout } = await execFileAsync('powershell.exe', [
-    '-NoProfile', '-NonInteractive', '-Command',
-    `& { ${MEMORY_PS} } ${pid}`,
-  ]);
-  const procs = JSON.parse(stdout.trim() || '[]');
-  const mb = (b) => b / 1024 / 1024;
-  const sum = (key) => procs.reduce((s, p) => s + Number(p[key]), 0);
-  return {
-    processes: procs.map((p) => ({ name: p.Name, privateWsMb: +mb(p.WorkingSetPrivate).toFixed(1), wsMb: +mb(p.WorkingSet).toFixed(1) })),
-    privateWorkingSetMb: +mb(sum('WorkingSetPrivate')).toFixed(1),
-    workingSetMb: +mb(sum('WorkingSet')).toFixed(1),
-    privateBytesMb: +mb(sum('PrivateBytes')).toFixed(1),
-  };
-}
-
-async function killTree(child) {
-  if (child.exitCode !== null) return;
-  const exited = new Promise((r) => child.once('exit', r));
-  await execFileAsync('taskkill', ['/PID', String(child.pid), '/T', '/F']).catch(() => {});
-  await exited;
 }
 
 const results = [];
@@ -144,12 +58,6 @@ for (let run = 1; run <= runs; run++) {
     await sleep(1500);
   }
 }
-
-const stats = (values) => {
-  const s = [...values].sort((a, b) => a - b);
-  const q = (p) => s[Math.min(s.length - 1, Math.floor(p * s.length))];
-  return { min: s[0], median: q(0.5), p90: q(0.9), max: s.at(-1) };
-};
 
 const summary = {
   date: new Date().toISOString(),
