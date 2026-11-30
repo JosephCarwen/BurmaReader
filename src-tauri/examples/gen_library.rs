@@ -477,25 +477,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .collect();
 
+    // EPUB и FB2 в разных папках: EPUB импортируются первыми, и метаданные книги берутся из них
+    // (FB2 потом добавляется к книге вторым форматом, как при обычном импорте).
     let sources = tempfile::tempdir()?;
+    let epub_dir = sources.path().join("epub");
+    let fb2_dir = sources.path().join("fb2");
+    fs::create_dir_all(&epub_dir)?;
+    fs::create_dir_all(&fb2_dir)?;
     books
         .par_iter()
         .enumerate()
         .try_for_each(|(i, book)| -> Result<(), String> {
             write_epub(
-                &sources.path().join(format!("book-{i:05}.epub")),
+                &epub_dir.join(format!("book-{i:05}.epub")),
                 book,
                 &authors,
                 i,
             )
             .map_err(|e| e.to_string())?;
             if book.fb2 {
-                write_fb2(
-                    &sources.path().join(format!("book-{i:05}.fb2")),
-                    book,
-                    &authors,
-                )
-                .map_err(|e| e.to_string())?;
+                write_fb2(&fb2_dir.join(format!("book-{i:05}.fb2")), book, &authors)
+                    .map_err(|e| e.to_string())?;
             }
             Ok(())
         })?;
@@ -507,23 +509,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let lib = Library::open(&library_dir, &cache_root)?;
     let import_started = Instant::now();
-    let summary = import::run(
-        &lib,
-        &[sources.path().to_path_buf()],
-        &AtomicBool::new(false),
-        &mut Printer(Instant::now()),
-    );
-    let p = &summary.progress;
-    println!(
-        "импорт: {:.1} с, добавлено {}, новых форматов {}, дубликатов {}, ошибок {}",
-        import_started.elapsed().as_secs_f64(),
-        p.added,
-        p.merged,
-        p.duplicates,
-        p.failed
-    );
-    for e in summary.errors.iter().take(5) {
-        println!("  ошибка: {} — {}", e.path, e.detail);
+    for dir in [epub_dir, fb2_dir] {
+        let summary = import::run(
+            &lib,
+            &[dir],
+            &AtomicBool::new(false),
+            &mut Printer(Instant::now()),
+        );
+        let p = &summary.progress;
+        println!(
+            "импорт: {:.1} с, добавлено {}, новых форматов {}, дубликатов {}, ошибок {}",
+            import_started.elapsed().as_secs_f64(),
+            p.added,
+            p.merged,
+            p.duplicates,
+            p.failed
+        );
+        for e in summary.errors.iter().take(5) {
+            println!("  ошибка: {} — {}", e.path, e.detail);
+        }
     }
     let tree = lib.read(queries::filter_tree)?;
     let sizes: Vec<String> = tree
