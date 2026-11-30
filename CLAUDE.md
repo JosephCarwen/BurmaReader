@@ -62,7 +62,20 @@ Calibre умеет всё, но жутко тормозит: долгий зап
 
 ## Заметки по разработке
 - Команды: `npx tauri dev` — разработка; `npx tauri build --no-bundle` — release-exe в src-tauri/target/release;
-  `npm run bench:startup -- --runs 10` — замер запуска и памяти (нужна release-сборка).
+  `npm run bench:startup -- --runs 10` — замер запуска и памяти; `npm run bench:import` — импорт 1000 EPUB
+  и отзывчивость интерфейса (оба на release-сборке); `cargo test` в src-tauri — парсеры и импорт.
+- Тестовые книги: `cargo run --example make_fixtures` пересоздаёт src-tauri/tests/fixtures;
+  `cargo run --release --example gen_books -- 1000 <папка>` — фейковые EPUB для замеров.
+- `BURMA_LIBRARY_DIR=<папка>` открывает другую библиотеку, не трогая настройки (для замеров и проверок).
+- Быстрая проверка интерфейса без release-сборки: `npm run dev` + `cargo build`, затем
+  src-tauri/target/debug/burmareader.exe грузит фронтенд с Vite.
+- Ошибки ядра уходят во фронтенд как `{ code, detail }`; тексты по коду — в `t.errors` (src/lib/i18n/ru.ts).
+- База библиотеки — `burmareader.db` в папке библиотеки (не `metadata.db`: папку с базой Calibre не открываем).
+  Миниатюры обложек — в кэше AppData (`thumbs/<id библиотеки>/<id книги>.webp`), пересоздаются из `cover.*` в папке книги.
+- Обложка PDF — первая страница через Windows.Data.Pdf, строго в STA и по одному рендеру за раз:
+  в MTA или параллельно процесс падает при выходе (STATUS_ACCESS_VIOLATION).
+- Крейт tauri сейчас 2.12 (а @tauri-apps/api — ~2.12): tauri-plugin-dialog 2.8 ещё не совместим с tauri 2.13.
+- В скрытом окне (до frontend_ready) таймеры тормозятся до секунды: первые загрузки данных не откладывать через setTimeout.
 - Окно создаётся скрытым (`visible: false`) и показывается командой `frontend_ready` после монтирования Svelte.
   В скрытом WebView2 тормозятся requestAnimationFrame и таймеры, поэтому в main.ts ждём только `tick()`.
 - Цвет фона окна задан и в src/app.css (`--bg`), и в src-tauri/src/lib.rs (`UiTheme::background`) — менять вместе.

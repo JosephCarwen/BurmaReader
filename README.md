@@ -15,11 +15,14 @@ npm run check                  # проверка типов и a11y (svelte-che
 npx tauri build --no-bundle    # release-сборка: src-tauri/target/release/burmareader.exe
 npx tauri build                # установщик NSIS
 npm run bench:startup -- --runs 10   # замер запуска и памяти release-сборки
+npm run bench:import                 # замер импорта 1000 EPUB (книги генерируются сами)
+cd src-tauri && cargo test           # тесты парсеров и импорта
 ```
 
 ## Структура
 - `src/` — интерфейс (Svelte 5). Все строки интерфейса — в `src/lib/i18n/ru.ts`.
 - `src-tauri/` — ядро на Rust и настройки Tauri.
+- `src-tauri/tests/fixtures/` — маленькие тестовые книги (`cargo run --example make_fixtures`).
 - `scripts/` — замеры производительности.
 
 Лицензия: MIT.
