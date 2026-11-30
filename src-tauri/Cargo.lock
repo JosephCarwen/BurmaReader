@@ -270,6 +270,7 @@ dependencies = [
  "trash",
  "uuid",
  "webp",
+ "webview2-com",
  "windows",
  "zip",
 ]

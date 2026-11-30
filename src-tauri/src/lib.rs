@@ -7,6 +7,7 @@ pub mod error;
 pub mod formats;
 pub mod import;
 pub mod library;
+mod memory;
 #[cfg(windows)]
 mod pdf_render;
 mod protocol;
@@ -42,6 +43,7 @@ pub fn run() {
             commands::remove_cover,
             commands::switch_library,
         ])
+        .on_window_event(memory::on_window_event)
         .setup(|app| {
             app.manage(AppState::new(app.handle())?);
             // База открывается параллельно с запуском WebView2 и не задерживает показ окна.

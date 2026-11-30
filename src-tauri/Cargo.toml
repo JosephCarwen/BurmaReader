@@ -38,6 +38,8 @@ uuid = { version = "1", features = ["v4"] }
 trash = "5"
 
 [target.'cfg(windows)'.dependencies]
+# Та же версия, что у wry (WebView2 из Tauri): нужна для уровня памяти WebView2.
+webview2-com = "0.39"
 windows = { version = "0.62", features = [
   "Data_Pdf",
   "Foundation",
