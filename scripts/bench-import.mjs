@@ -5,7 +5,8 @@
  *   npm run bench:import -- [--count 1000] [--books папка] [--exe путь] [--keep]
  *
  * Если папки с книгами нет, она создаётся генератором (cargo run --release --example gen_books).
- * Программа запускается на новой пустой библиотеке во временной папке (BURMA_LIBRARY_DIR),
+ * Программа запускается на новой пустой библиотеке во временной папке (BURMA_LIBRARY_DIR,
+ * кэш миниатюр — рядом, BURMA_CACHE_DIR),
  * импортирует папку (BURMA_BENCH_IMPORT) и печатает:
  *  - время импорта и счётчики;
  *  - паузы между кадрами интерфейса (самая длинная и число кадров дольше 50 мс);
@@ -49,10 +50,18 @@ if (!existsSync(books) || readdirSync(books).length === 0) {
 const files = readdirSync(books).length;
 
 const libraryDir = mkdtempSync(join(tmpdir(), 'burmareader-bench-'));
+// Миниатюры — во временную папку рядом, а не в кэш программы в AppData.
+const cacheDir = `${libraryDir}-cache`;
 const lines = {};
 const started = Date.now();
 const child = spawn(exe, [], {
-  env: { ...process.env, BURMA_LIBRARY_DIR: libraryDir, BURMA_BENCH_IMPORT: books, BURMA_BENCH_STARTUP: '1' },
+  env: {
+    ...process.env,
+    BURMA_LIBRARY_DIR: libraryDir,
+    BURMA_CACHE_DIR: cacheDir,
+    BURMA_BENCH_IMPORT: books,
+    BURMA_BENCH_STARTUP: '1',
+  },
   stdio: ['ignore', 'pipe', 'ignore'],
 });
 createInterface({ input: child.stdout }).on('line', (line) => {
@@ -89,4 +98,7 @@ if (ui) {
 }
 console.log(`Всего от запуска до выхода: ${((Date.now() - started) / 1000).toFixed(1)} с`);
 
-if (!args.keep) rmSync(libraryDir, { recursive: true, force: true });
+if (!args.keep) {
+  rmSync(libraryDir, { recursive: true, force: true });
+  rmSync(cacheDir, { recursive: true, force: true });
+}

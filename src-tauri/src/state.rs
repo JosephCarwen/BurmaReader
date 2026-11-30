@@ -17,6 +17,8 @@ pub const EVENT_LIBRARY_CHANGED: &str = "library-changed";
 
 /// Переопределение папки библиотеки (для замеров и тестов); в настройки не сохраняется.
 const LIBRARY_DIR_ENV: &str = "BURMA_LIBRARY_DIR";
+/// Переопределение папки кэша (миниатюр) — чтобы замеры не оставляли файлов в AppData.
+const CACHE_DIR_ENV: &str = "BURMA_CACHE_DIR";
 const DEFAULT_LIBRARY_NAME: &str = "Библиотека BurmaReader";
 
 enum Slot {
@@ -39,7 +41,10 @@ impl AppState {
         let path = app.path();
         let to_err = |e: tauri::Error| Error::Other(e.to_string());
         let settings_path = path.app_config_dir().map_err(to_err)?.join("settings.json");
-        let cache_root = path.app_cache_dir().map_err(to_err)?;
+        let cache_root = match std::env::var_os(CACHE_DIR_ENV) {
+            Some(dir) => PathBuf::from(dir),
+            None => path.app_cache_dir().map_err(to_err)?,
+        };
         let documents = path
             .document_dir()
             .or_else(|_| path.home_dir())
