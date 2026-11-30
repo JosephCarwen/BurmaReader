@@ -1,34 +1,68 @@
 import { SvelteSet } from 'svelte/reactivity';
-import { api, type ApiError, type BookRow, type SortSpec } from '../api';
-import type { ColumnKey } from '../columns';
+import { api, type ApiError, type BookPage, type BookRow, type Cursor, type SortSpec } from '../api';
+import { COLUMN_DEFS, type ColumnKey } from '../columns';
+import { t } from '../i18n';
+import { ui } from './ui.svelte';
 
 export type SortDirection = 'asc' | 'desc';
 
 /** Строки приходят из ядра порциями по CHUNK; в памяти держим не больше MAX_CHUNKS порций. */
 const CHUNK = 100;
 const MAX_CHUNKS = 40;
-
-/** Столбцы, по которым ядро уже умеет сортировать (остальные — на этапе 3). */
-const SORTABLE: Partial<Record<ColumnKey, SortSpec['column']>> = { title: 'title', added: 'added' };
+const SORT_STORAGE_KEY = 'burma.sort';
+/** Столбцы, которые при первом щелчке сортируются по убыванию (сначала новые, лучшие, большие). */
+const DESCENDING_FIRST = new Set<ColumnKey>(['added', 'rating', 'size', 'published']);
 
 interface Chunk {
   generation: number;
   rows: BookRow[];
+  /** Курсор для следующей порции (keyset-пагинация). */
+  next: Cursor | null;
 }
 
+interface ReloadRequest {
+  query: string;
+  sort: SortSpec;
+  /** Список заведомо новый (другая библиотека): прокрутка в начало, даже если поиск тот же. */
+  fresh: boolean;
+  /** Заодно перечитать сведения о библиотеке (после изменений в ней). */
+  withInfo: boolean;
+}
+
+function loadSort(): SortSpec {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SORT_STORAGE_KEY) ?? 'null') as Partial<SortSpec> | null;
+    if (saved && COLUMN_DEFS.has(saved.column as ColumnKey)) {
+      return { column: saved.column as ColumnKey, descending: Boolean(saved.descending) };
+    }
+  } catch {
+    // испорченная запись — сортировка по умолчанию
+  }
+  return { column: 'title', descending: false };
+}
+
+const sameSort = (a: SortSpec, b: SortSpec) => a.column === b.column && a.descending === b.descending;
+
 /**
- * Список книг: размер, порции строк, выделение, текущая книга, сортировка, строка поиска.
+ * Список книг: поиск, сортировка, порции строк, выделение, текущая книга.
  * Вся библиотека в память не грузится: строки запрашиваются для видимой области.
  */
 class LibraryState {
   path = $state('');
   error = $state<ApiError | null>(null);
   loaded = $state(false);
+  /** Книг в библиотеке всего. */
+  libraryTotal = $state(0);
+  /** Книг в текущем списке (с учётом поиска). */
   total = $state(0);
   /** Растёт при каждой загруженной порции — таблица и сетка перечитывают строки. */
   revision = $state(0);
   /** Растёт при изменениях библиотеки — дерево фильтров и подробности перечитывают данные. */
   dataVersion = $state(0);
+  /** Растёт, когда список новый (поиск, сортировка): таблица и сетка прокручиваются в начало. */
+  scrollResets = $state(0);
+  /** Сколько миллисекунд занял последний поиск или сортировка (до прихода данных). */
+  lastReloadMs = $state(0);
 
   /** id выделенных книг. */
   readonly selected = new SvelteSet<number>();
@@ -39,7 +73,11 @@ class LibraryState {
   /** Книга в панели подробностей. */
   currentId = $state<number | null>(null);
 
+  /** Текст в строке поиска. */
   query = $state('');
+  /** Запрос, по которому показан список. */
+  appliedQuery = $state('');
+  /** Сортировка показанного списка. */
   sortColumn = $state<ColumnKey>('title');
   sortDirection = $state<SortDirection>('asc');
 
@@ -47,36 +85,124 @@ class LibraryState {
   #pending = new Map<number, Promise<void>>();
   #generation = 0;
   #lastChunk = 0;
+  /** Номер последнего запроса поиска/сортировки: ответы на устаревшие запросы отбрасываются. */
+  #reloadSeq = 0;
+  /** Последний запрошенный поиск и сортировка (ответ на них мог ещё не прийти). */
+  #requested: { query: string; sort: SortSpec };
 
-  get sort(): SortSpec {
-    return { column: SORTABLE[this.sortColumn] ?? 'title', descending: this.sortDirection === 'desc' };
+  constructor() {
+    const sort = loadSort();
+    this.sortColumn = sort.column;
+    this.sortDirection = sort.descending ? 'desc' : 'asc';
+    this.#requested = { query: '', sort };
   }
 
-  isSortable(column: ColumnKey): boolean {
-    return column in SORTABLE;
+  get sort(): SortSpec {
+    return { column: this.sortColumn, descending: this.sortDirection === 'desc' };
   }
 
   /**
-   * Перечитывает сведения о библиотеке. Загруженные строки остаются на экране,
-   * пока не придут свежие, поэтому таблица не мигает во время импорта.
+   * Первая порция и число найденных книг приходят одним запросом, после чего список
+   * заменяется целиком: старые строки видны до прихода новых, пустого кадра нет.
    */
-  async refresh(options: { keepRows?: boolean } = {}): Promise<void> {
-    const info = await api.libraryInfo();
-    this.path = info.path;
-    this.error = info.error;
-    this.total = info.total;
-    this.loaded = true;
+  async #reload(request: ReloadRequest): Promise<void> {
+    const seq = ++this.#reloadSeq;
+    this.#requested = { query: request.query, sort: request.sort };
+    const started = performance.now();
+    try {
+      let listError: unknown = null;
+      const [page, info] = await Promise.all([
+        api.listBooks(request.sort, request.query, 0, CHUNK, null, true).catch((err: unknown) => {
+          // Библиотека недоступна — об этом скажут сведения о ней, список будет пуст.
+          if (!request.withInfo) throw err;
+          listError = err;
+          return null;
+        }),
+        request.withInfo ? api.libraryInfo() : null,
+      ]);
+      if (seq !== this.#reloadSeq) return;
+      if (info) {
+        this.path = info.path;
+        this.error = info.error;
+        this.libraryTotal = info.total;
+      }
+      if (!page && !info?.error) throw listError;
+      this.#apply(request, page ?? { rows: [], next: null, total: 0 });
+      this.lastReloadMs = performance.now() - started;
+    } catch (err) {
+      if (seq === this.#reloadSeq) this.#requested = { query: this.appliedQuery, sort: this.sort };
+      throw err;
+    }
+  }
+
+  #apply(request: ReloadRequest, page: BookPage): void {
+    const sortChanged = !sameSort(request.sort, this.sort);
+    const fresh = request.fresh || !this.loaded || request.query !== this.appliedQuery || sortChanged;
+    this.appliedQuery = request.query;
+    this.sortColumn = request.sort.column;
+    this.sortDirection = request.sort.descending ? 'desc' : 'asc';
+    if (sortChanged) localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(request.sort));
+    this.total = page.total ?? page.rows.length;
     this.#generation++;
     this.#pending.clear();
-    if (!options.keepRows) this.#chunks.clear();
-    this.dataVersion++;
+    if (fresh) {
+      this.#chunks.clear();
+      this.anchorIndex = null;
+      this.currentIndex = null;
+      this.scrollResets++;
+    }
+    this.#chunks.set(0, { generation: this.#generation, rows: page.rows, next: page.next });
+    this.loaded = true;
     this.revision++;
   }
 
   /** Сведения о библиотеке и первая порция строк — до показа окна. */
   async preload(): Promise<void> {
-    await this.refresh();
-    if (this.total > 0) await this.#load(0);
+    await this.#reload({ query: '', sort: this.#requested.sort, fresh: true, withInfo: true });
+  }
+
+  /** Перечитать после изменений в библиотеке; загруженные строки видны, пока не придут свежие. */
+  async refresh(): Promise<void> {
+    await this.#reload({ ...this.#requested, fresh: false, withInfo: true });
+    this.dataVersion++;
+  }
+
+  /** Открыта другая библиотека: поиск и выделение сбрасываются. */
+  async reset(): Promise<void> {
+    this.clearSelection();
+    this.query = '';
+    await this.#reload({ query: '', sort: this.#requested.sort, fresh: true, withInfo: true });
+    this.dataVersion++;
+  }
+
+  /** Показать книги по строке поиска (если она изменилась). */
+  async applyQuery(query: string): Promise<void> {
+    const q = query.trim();
+    if (q === this.#requested.query) return;
+    try {
+      await this.#reload({ query: q, sort: this.#requested.sort, fresh: false, withInfo: false });
+    } catch (err) {
+      console.error('search', err);
+      ui.notify(t.search.failed);
+    }
+  }
+
+  /** Поставить строку поиска и сразу искать. */
+  async search(query: string): Promise<void> {
+    this.query = query;
+    await this.applyQuery(query);
+  }
+
+  /** Сортировка по столбцу; повторный выбор того же столбца меняет направление. */
+  async toggleSort(column: ColumnKey): Promise<void> {
+    const current = this.#requested.sort;
+    const descending = current.column === column ? !current.descending : DESCENDING_FIRST.has(column);
+    try {
+      await this.#reload({ query: this.#requested.query, sort: { column, descending }, fresh: false, withInfo: false });
+    } catch (err) {
+      console.error('sort', err);
+      ui.notify(t.search.failed);
+    }
   }
 
   /** Строка по номеру или undefined, если её порция ещё загружается. */
@@ -91,12 +217,15 @@ class LibraryState {
     const existing = this.#pending.get(c);
     if (existing) return existing;
     const generation = this.#generation;
+    const previous = this.#chunks.get(c - 1);
+    // Следующая порция сразу за загруженной — по курсору, без OFFSET.
+    const after = previous && previous.generation === generation ? previous.next : null;
     this.#lastChunk = c;
     const promise = api
-      .listBooks(this.sort, '', c * CHUNK, CHUNK)
-      .then(({ rows }) => {
+      .listBooks(this.sort, this.appliedQuery, c * CHUNK, CHUNK, after)
+      .then((page) => {
         if (generation !== this.#generation) return;
-        this.#chunks.set(c, { generation, rows });
+        this.#chunks.set(c, { generation, rows: page.rows, next: page.next });
         this.#evict();
         this.revision++;
       })
@@ -124,7 +253,7 @@ class LibraryState {
   async #idAt(index: number): Promise<number | undefined> {
     const row = this.rowAt(index);
     if (row) return row.id;
-    const [id] = await api.bookIds(this.sort, '', index, 1);
+    const [id] = await api.bookIds(this.sort, this.appliedQuery, index, 1);
     return id;
   }
 
@@ -155,7 +284,7 @@ class LibraryState {
   async selectRange(index: number, additive: boolean): Promise<void> {
     const anchor = this.anchorIndex ?? index;
     const [from, to] = anchor <= index ? [anchor, index] : [index, anchor];
-    const ids = await api.bookIds(this.sort, '', from, to - from + 1);
+    const ids = await api.bookIds(this.sort, this.appliedQuery, from, to - from + 1);
     if (!additive) this.selected.clear();
     for (const id of ids) this.selected.add(id);
     this.anchorIndex = anchor;
@@ -171,8 +300,19 @@ class LibraryState {
   }
 
   async selectAll(): Promise<void> {
-    const ids = await api.bookIds(this.sort, '', 0, this.total);
+    const ids = await api.bookIds(this.sort, this.appliedQuery, 0, this.total);
     for (const id of ids) this.selected.add(id);
+  }
+
+  /** id выделенных книг в порядке текущего списка. */
+  async selectedInListOrder(): Promise<number[]> {
+    if (this.selected.size <= 1) return [...this.selected];
+    const ids = await api.bookIds(this.sort, this.appliedQuery, 0, this.total);
+    const ordered = ids.filter((id) => this.selected.has(id));
+    // Выделенные книги, которых нет в текущем списке (скрыты поиском), — в конце.
+    const listed = new Set(ordered);
+    for (const id of this.selected) if (!listed.has(id)) ordered.push(id);
+    return ordered;
   }
 
   clearSelection(): void {
@@ -180,25 +320,6 @@ class LibraryState {
     this.anchorIndex = null;
     this.currentIndex = null;
     this.currentId = null;
-  }
-
-  /** Возвращает false, если по столбцу пока нельзя сортировать. */
-  toggleSort(column: ColumnKey): boolean {
-    if (!this.isSortable(column)) return false;
-    if (this.sortColumn === column) {
-      this.sortDirection = this.sortDirection === 'asc' ? 'desc' : 'asc';
-    } else {
-      this.sortColumn = column;
-      this.sortDirection = column === 'added' ? 'desc' : 'asc';
-    }
-    // Номера строк после сортировки другие; выделение по id сохраняется.
-    this.anchorIndex = null;
-    this.currentIndex = null;
-    this.#generation++;
-    this.#pending.clear();
-    this.#chunks.clear();
-    this.revision++;
-    return true;
   }
 }
 

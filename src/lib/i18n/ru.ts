@@ -37,18 +37,23 @@ export const ru = {
     clear: 'Очистить поиск',
     hintsTitle: 'Синтаксис поиска',
     hints: [
-      { prefix: 'author:', description: 'книги автора', example: 'author:Чехов' },
-      { prefix: 'series:', description: 'книги серии', example: 'series:"Хроники маяка"' },
-      { prefix: 'tag:', description: 'книги с тегом', example: 'tag:фантастика' },
-      { prefix: 'format:', description: 'книги в формате', example: 'format:epub' },
-      { prefix: 'rating:', description: 'книги с оценкой', example: 'rating:>=4' },
+      { prefix: 'author:', description: 'автор, часть имени', example: 'author:чехов' },
+      { prefix: 'series:', description: 'серия', example: 'series:"хроники маяка"' },
+      { prefix: 'tag:', description: 'тег', example: 'tag:фантастика' },
+      { prefix: 'title:', description: 'только в названии', example: 'title:война' },
+      { prefix: 'format:', description: 'формат файла', example: 'format:epub' },
+      { prefix: 'rating:', description: 'оценка', example: 'rating:>=4' },
     ],
-    quotesHint: 'Значение с пробелами берите в кавычки: author:"Лев Толстой"',
-    keysHint: '↑↓ — выбрать, Tab — вставить, Esc — закрыть',
+    quotesHint: 'Точно: author:"=Лев Толстой". Исключить: -tag:фантастика. Можно по-русски: автор:, тег:, серия:',
+    keysHint: '↑↓ — выбрать, Tab — вставить, Enter — искать, Esc — закрыть',
+    failed: 'Не удалось выполнить поиск',
   },
 
   filters: {
     title: 'Фильтры',
+    find: 'Найти в фильтрах',
+    findClear: 'Очистить',
+    clickHint: 'Щелчок — показать эти книги, Ctrl+щелчок — добавить к поиску, Shift+щелчок — исключить',
     authors: 'Авторы',
     series: 'Серии',
     tags: 'Теги',
@@ -66,12 +71,19 @@ export const ru = {
     formats: 'Форматы',
     size: 'Размер',
     added: 'Добавлена',
+    publisher: 'Издатель',
+    published: 'Издана',
+    language: 'Язык',
   },
 
   table: {
     label: 'Список книг',
     empty: 'В библиотеке пока нет книг. Нажмите «Добавить» или перетащите файлы и папки в окно.',
-    sortLater: 'Сортировка по этому столбцу появится на этапе 3',
+    nothingFound: 'Ничего не найдено',
+    resetSearch: 'Сбросить поиск',
+    columnsMenu: 'Столбцы',
+    resetColumns: 'Сбросить столбцы',
+    headerHint: 'Щелчок — сортировка, перетаскивание — порядок, правая кнопка — выбор столбцов',
   },
 
   library: {
@@ -130,6 +142,7 @@ export const ru = {
 
   status: {
     total: (n: number) => `Всего: ${num(n)} ${books(n)}`,
+    found: (n: number, total: number) => `Найдено: ${num(n)} из ${num(total)}`,
     selected: (n: number) => `Выбрано: ${num(n)}`,
     toggleFilters: 'Показать или скрыть фильтры',
     toggleDetails: 'Показать или скрыть подробности',

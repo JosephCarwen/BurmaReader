@@ -2,84 +2,25 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import FileType from '@lucide/svelte/icons/file-type';
   import Library from '@lucide/svelte/icons/library';
+  import Search from '@lucide/svelte/icons/search';
   import Star from '@lucide/svelte/icons/star';
   import Tag from '@lucide/svelte/icons/tag';
   import Users from '@lucide/svelte/icons/users';
+  import X from '@lucide/svelte/icons/x';
+  import type { FilterKey } from '../api';
   import { fmt, t } from '../i18n';
-  import { api, type FilterCategoryData, type FilterKey } from '../api';
+  import { filters, type FilterItem } from '../state/filters.svelte';
   import { library } from '../state/library.svelte';
+  import { fold, splitClauses, toggleClause } from '../text';
 
-  interface FilterItem {
-    label: string;
-    /** Значение после префикса в строке поиска. */
-    value: string;
-    count: number;
-  }
-
-  interface FilterCategory {
-    key: FilterKey;
-    prefix: string;
-    items: FilterItem[];
-  }
-
+  const ROW_HEIGHT = 24;
+  const OVERSCAN = 8;
   const ICONS = { authors: Users, series: Library, tags: Tag, formats: FileType, rating: Star };
-  const PREFIXES: Record<FilterKey, string> = {
-    authors: 'author:',
-    series: 'series:',
-    tags: 'tag:',
-    formats: 'format:',
-    rating: 'rating:',
-  };
-  /** Во время импорта дерево перечитывается не чаще раза в этот срок. */
-  const RELOAD_INTERVAL_MS = 1000;
 
-  const quoted = (s: string) => (/\s/.test(s) ? `"${s}"` : s);
-
-  function toItem(key: FilterKey, name: string, count: number): FilterItem {
-    switch (key) {
-      case 'formats':
-        return { label: fmt.formatLabel(name), value: name.toLowerCase(), count };
-      case 'rating':
-        return { label: name === '0' ? t.filters.noRating : fmt.stars(Number(name)), value: name, count };
-      default:
-        return { label: name, value: quoted(name), count };
-    }
-  }
-
-  function toCategories(data: FilterCategoryData[]): FilterCategory[] {
-    return data.map((c) => ({
-      key: c.key,
-      prefix: PREFIXES[c.key],
-      items: c.items.map((i) => toItem(c.key, i.name, i.count)),
-    }));
-  }
-
-  let categories = $state<FilterCategory[]>([]);
-  let lastLoad = -Infinity;
-  let reloadTimer: ReturnType<typeof setTimeout> | undefined;
-
-  function load() {
-    lastLoad = performance.now();
-    api
-      .filterTree()
-      .then((data) => (categories = toCategories(data)))
-      .catch((err) => console.error('filter_tree', err));
-  }
-
-  $effect(() => {
-    void library.dataVersion;
-    if (reloadTimer) return;
-    const wait = Math.max(0, lastLoad + RELOAD_INTERVAL_MS - performance.now());
-    // Первую загрузку не откладываем: в ещё скрытом окне таймеры тормозятся до секунды.
-    if (wait === 0) {
-      load();
-      return;
-    }
-    reloadTimer = setTimeout(() => {
-      reloadTimer = undefined;
-      load();
-    }, wait);
-  });
+  /** Дерево разворачивается в плоский список строк: так его можно виртуализировать. */
+  type Row =
+    | { kind: 'category'; key: FilterKey; count: number; open: boolean }
+    | { kind: 'item'; key: FilterKey; item: FilterItem };
 
   let expanded = $state<Record<FilterKey, boolean>>({
     authors: true,
@@ -88,43 +29,123 @@
     formats: true,
     rating: false,
   });
+  let find = $state('');
+  let viewport: HTMLDivElement;
+  let scrollTop = $state(0);
+  let height = $state(window.innerHeight);
 
-  const queryOf = (cat: FilterCategory, item: FilterItem) => cat.prefix + item.value;
+  const needle = $derived(fold(find));
 
-  function apply(cat: FilterCategory, item: FilterItem) {
-    const q = queryOf(cat, item);
-    library.query = library.query === q ? '' : q;
+  const rows = $derived.by(() => {
+    const out: Row[] = [];
+    for (const cat of filters.categories) {
+      const items = needle ? cat.items.filter((i) => i.folded.includes(needle)) : cat.items;
+      if (needle && items.length === 0) continue;
+      // При поиске по дереву категории с совпадениями раскрыты.
+      const open = needle ? true : expanded[cat.key];
+      out.push({ kind: 'category', key: cat.key, count: items.length, open });
+      if (open) for (const item of items) out.push({ kind: 'item', key: cat.key, item });
+    }
+    return out;
+  });
+
+  const first = $derived(Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN));
+  const last = $derived(Math.min(rows.length, Math.ceil((scrollTop + height) / ROW_HEIGHT) + OVERSCAN));
+  const visible = $derived(rows.slice(first, last).map((row, i) => ({ row, index: first + i })));
+
+  /** Условия показанного поиска: пункты дерева, которые в нём участвуют, подсвечены. */
+  const applied = $derived(new Set(splitClauses(library.appliedQuery)));
+
+  function choose(e: MouseEvent, item: FilterItem) {
+    if (e.ctrlKey || e.metaKey) void library.search(toggleClause(library.query, item.clause));
+    else if (e.shiftKey) void library.search(toggleClause(library.query, item.clause, true));
+    else void library.search(library.query.trim() === item.clause ? '' : item.clause);
+  }
+
+  function onFindInput() {
+    viewport.scrollTop = 0;
+    scrollTop = 0;
+  }
+
+  function onFindKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && find) {
+      find = '';
+      e.preventDefault();
+      e.stopPropagation();
+    }
   }
 </script>
 
 <nav class="tree" aria-label={t.filters.title}>
   <div class="panel-title">{t.filters.title}</div>
-  <ul class="scroll" role="tree" aria-label={t.filters.title}>
-    {#each categories as cat (cat.key)}
-      {@const Icon = ICONS[cat.key]}
-      <li role="treeitem" aria-expanded={expanded[cat.key]} aria-selected="false">
-        <button class="node category" onclick={() => (expanded[cat.key] = !expanded[cat.key])}>
-          <ChevronRight size={14} class={expanded[cat.key] ? 'chevron open' : 'chevron'} />
-          <Icon size={15} class="cat-icon" />
-          <span class="label">{t.filters[cat.key]}</span>
-          <span class="count">{cat.items.length}</span>
-        </button>
-        {#if expanded[cat.key]}
-          <ul role="group">
-            {#each cat.items as item (item.value)}
-              {@const selected = library.query === queryOf(cat, item)}
-              <li role="treeitem" aria-selected={selected}>
-                <button class="node item" class:selected title={queryOf(cat, item)} onclick={() => apply(cat, item)}>
-                  <span class="label" class:stars={cat.key === 'rating' && item.value !== '0'}>{item.label}</span>
-                  <span class="count">{fmt.number(item.count)}</span>
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </li>
-    {/each}
-  </ul>
+  <div class="find">
+    <Search size={14} class="find-icon" />
+    <input
+      type="search"
+      bind:value={find}
+      placeholder={t.filters.find}
+      aria-label={t.filters.find}
+      spellcheck="false"
+      autocomplete="off"
+      oninput={onFindInput}
+      onkeydown={onFindKeydown}
+    />
+    {#if find}
+      <button class="icon-button" title={t.filters.findClear} aria-label={t.filters.findClear} onclick={() => (find = '')}>
+        <X size={12} />
+      </button>
+    {/if}
+  </div>
+
+  <div
+    class="scroll"
+    bind:this={viewport}
+    bind:clientHeight={height}
+    onscroll={() => (scrollTop = viewport.scrollTop)}
+    role="tree"
+    aria-label={t.filters.title}
+  >
+    <div class="canvas" style:height="{rows.length * ROW_HEIGHT}px">
+      {#each visible as { row, index } (index)}
+        <div
+          class="row"
+          style:transform="translateY({index * ROW_HEIGHT}px)"
+          role="treeitem"
+          tabindex="-1"
+          aria-level={row.kind === 'category' ? 1 : 2}
+          aria-expanded={row.kind === 'category' ? row.open : undefined}
+          aria-selected={row.kind === 'item' && applied.has(row.item.clause)}
+        >
+          {#if row.kind === 'category'}
+            {@const Icon = ICONS[row.key]}
+            <button
+              class="node category"
+              disabled={needle !== ''}
+              onclick={() => (expanded[row.key] = !expanded[row.key])}
+            >
+              <ChevronRight size={14} class={row.open ? 'chevron open' : 'chevron'} />
+              <Icon size={15} class="cat-icon" />
+              <span class="label">{t.filters[row.key]}</span>
+              <span class="count">{fmt.number(row.count)}</span>
+            </button>
+          {:else}
+            {@const on = applied.has(row.item.clause)}
+            {@const off = applied.has(`-${row.item.clause}`)}
+            <button
+              class="node item"
+              class:selected={on}
+              class:excluded={off}
+              title="{row.item.label}\n{t.filters.clickHint}"
+              onclick={(e) => choose(e, row.item)}
+            >
+              <span class="label" class:stars={row.item.stars}>{row.item.label}</span>
+              <span class="count">{fmt.number(row.item.count)}</span>
+            </button>
+          {/if}
+        </div>
+      {/each}
+    </div>
+  </div>
 </nav>
 
 <style>
@@ -134,10 +155,68 @@
     height: 100%;
   }
 
+  .find {
+    display: flex;
+    align-items: center;
+    height: 26px;
+    margin: 0 8px 6px;
+    padding-right: 2px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    background: var(--surface);
+  }
+
+  .find:focus-within {
+    border-color: var(--accent);
+  }
+
+  .find :global(.find-icon) {
+    flex: none;
+    margin: 0 4px 0 7px;
+    color: var(--text-muted);
+  }
+
+  .find input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    border: none;
+    outline: none;
+    background: transparent;
+    font-size: 12px;
+  }
+
+  .find input::-webkit-search-cancel-button {
+    display: none;
+  }
+
+  .find input::placeholder {
+    color: var(--text-muted);
+  }
+
+  .find .icon-button {
+    height: 20px;
+    min-width: 20px;
+  }
+
   .scroll {
     flex: 1;
     overflow: auto;
-    padding: 0 4px 8px;
+    contain: strict;
+  }
+
+  .canvas {
+    position: relative;
+  }
+
+  .row {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 24px;
+    padding: 0 4px;
+    outline: none;
   }
 
   .node {
@@ -153,12 +232,16 @@
     text-align: left;
   }
 
-  .node:hover {
+  .node:hover:not(:disabled) {
     background: var(--hover);
   }
 
   .category {
     font-weight: 600;
+  }
+
+  .category:disabled {
+    opacity: 1;
   }
 
   .category :global(.chevron) {
@@ -185,6 +268,11 @@
     color: var(--selected-text);
   }
 
+  .item.excluded .label {
+    text-decoration: line-through;
+    color: var(--icon-remove);
+  }
+
   .label {
     flex: 1;
     min-width: 0;
@@ -209,7 +297,8 @@
     font-weight: 400;
   }
 
-  .item.selected .count {
+  .item.selected .count,
+  .item.selected .stars {
     color: inherit;
   }
 </style>

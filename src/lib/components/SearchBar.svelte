@@ -5,7 +5,11 @@
   import { t } from '../i18n';
   import { library } from '../state/library.svelte';
 
+  /** Поиск по мере ввода запускается, когда набор замер на этот срок; Enter — сразу. */
+  const SEARCH_DELAY_MS = 120;
+
   let input: HTMLInputElement;
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let focused = $state(false);
   let dismissed = $state(false);
   let caret = $state(0);
@@ -24,6 +28,17 @@
 
   const open = $derived(focused && !dismissed && hints.length > 0);
 
+  function searchNow() {
+    clearTimeout(searchTimer);
+    searchTimer = undefined;
+    void library.applyQuery(library.query);
+  }
+
+  function searchSoon() {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(searchNow, SEARCH_DELAY_MS);
+  }
+
   function syncCaret() {
     caret = input.selectionStart ?? library.query.length;
   }
@@ -33,6 +48,7 @@
     dismissed = false;
     navigated = false;
     active = 0;
+    searchSoon();
   }
 
   async function insert(prefix: string) {
@@ -64,15 +80,20 @@
     }
     if (e.key === 'Escape') {
       if (open) dismissed = true;
-      else library.query = '';
+      else {
+        library.query = '';
+        searchNow();
+      }
       e.preventDefault();
     } else if (e.key === 'Enter') {
       dismissed = true;
+      searchNow();
     }
   }
 
   function clear() {
     library.query = '';
+    searchNow();
     caret = 0;
     input.focus();
   }

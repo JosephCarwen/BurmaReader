@@ -4,6 +4,7 @@
   import { api, type BookDetails } from '../api';
   import { fmt, t } from '../i18n';
   import { library } from '../state/library.svelte';
+  import { exact } from '../text';
   import Cover from './Cover.svelte';
 
   let book = $state<BookDetails | null>(null);
@@ -31,8 +32,7 @@
 
   const others = $derived(book && library.selected.has(book.id) ? library.selected.size - 1 : library.selected.size);
 
-  const quote = (s: string) => (/\s/.test(s) ? `"${s}"` : s);
-  const search = (prefix: string, value: string) => (library.query = prefix + quote(value));
+  const search = (prefix: string, value: string) => void library.search(prefix + exact(value));
 </script>
 
 <section class="details" aria-label={t.details.label}>
@@ -87,7 +87,7 @@
         {/if}
         {#if book.published}
           <dt>{t.details.published}</dt>
-          <dd>{book.published}</dd>
+          <dd>{fmt.published(book.published)}</dd>
         {/if}
         {#if book.publisher}
           <dt>{t.details.publisher}</dt>
@@ -95,7 +95,7 @@
         {/if}
         {#if book.language}
           <dt>{t.details.language}</dt>
-          <dd>{book.language}</dd>
+          <dd>{fmt.language(book.language)}</dd>
         {/if}
         {#if book.isbn}
           <dt>{t.details.isbn}</dt>

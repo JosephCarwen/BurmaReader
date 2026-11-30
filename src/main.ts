@@ -2,6 +2,7 @@ import { mount, tick } from 'svelte';
 import './app.css';
 import App from './App.svelte';
 import { isTauri, notifyReady } from './lib/native';
+import { filters } from './lib/state/filters.svelte';
 import { importer } from './lib/state/importer.svelte';
 import { library } from './lib/state/library.svelte';
 import { initSync } from './lib/state/sync';
@@ -26,7 +27,9 @@ if (!import.meta.env.DEV) {
 
 // Данные запрашиваются сразу, параллельно с монтированием: база к этому моменту уже открыта
 // в фоне, и окно показывается сразу с книгами.
-const preload = isTauri ? library.preload().catch((err) => console.error('preload', err)) : Promise.resolve();
+const preload = isTauri
+  ? Promise.all([library.preload(), filters.load()]).catch((err) => console.error('preload', err))
+  : Promise.resolve();
 if (isTauri) {
   void initSync();
   void importer.init();

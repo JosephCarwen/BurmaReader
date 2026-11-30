@@ -20,7 +20,9 @@
 </script>
 
 <footer class="statusbar">
-  <span>{t.status.total(library.total)}</span>
+  <span>
+    {library.appliedQuery ? t.status.found(library.total, library.libraryTotal) : t.status.total(library.total)}
+  </span>
   {#if library.selected.size > 0}
     <span class="sep">·</span>
     <span>{t.status.selected(library.selected.size)}</span>

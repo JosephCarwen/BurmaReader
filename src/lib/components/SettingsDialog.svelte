@@ -28,8 +28,7 @@
     try {
       await api.switchLibrary(path);
       libraryError = null;
-      library.clearSelection();
-      await library.refresh();
+      await library.reset();
       ui.notify(t.settings.switched);
     } catch (err) {
       libraryError = errorText(err);

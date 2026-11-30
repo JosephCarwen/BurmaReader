@@ -13,7 +13,7 @@ function scheduleRefresh(): void {
   timer = setTimeout(() => {
     timer = undefined;
     lastRefresh = performance.now();
-    void library.refresh({ keepRows: true });
+    void library.refresh();
   }, wait);
 }
 

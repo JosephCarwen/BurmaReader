@@ -7,6 +7,8 @@ export const t: Strings = ru;
 // Форматтеры Intl дорого создавать, поэтому создаём их один раз (в таблице они вызываются на каждую ячейку).
 const dateFormat = new Intl.DateTimeFormat(t.locale, { day: '2-digit', month: '2-digit', year: 'numeric' });
 const sizeFormats = [0, 1].map((digits) => new Intl.NumberFormat(t.locale, { maximumFractionDigits: digits }));
+const languageNames = new Intl.DisplayNames([t.locale], { type: 'language' });
+const languageCache = new Map<string, string>();
 
 export const fmt = {
   number: (n: number) => formatNumber(t.locale, n),
@@ -33,4 +35,27 @@ export const fmt = {
       .map((c) => t.formatLabels[c] ?? c)
       .join(', '),
   formatLabel: (code: string) => t.formatLabels[code] ?? code,
+  /** Код языка → название на языке интерфейса: «en» → «Английский». */
+  language(code: string | null): string {
+    if (!code) return '';
+    let name = languageCache.get(code);
+    if (name === undefined) {
+      try {
+        name = languageNames.of(code) ?? code;
+      } catch {
+        name = code;
+      }
+      name = name.charAt(0).toUpperCase() + name.slice(1);
+      languageCache.set(code, name);
+    }
+    return name;
+  },
+  /** Дата издания как в книге: «2003», «05.2003» или полная дата. */
+  published(value: string | null): string {
+    if (!value) return '';
+    const m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?/.exec(value);
+    if (!m) return value;
+    if (m[3]) return dateFormat.format(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    return m[2] ? `${m[2]}.${m[1]}` : m[1];
+  },
 };

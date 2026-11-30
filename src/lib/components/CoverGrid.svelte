@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { actions } from '../actions';
   import { t } from '../i18n';
   import { handleNavKey } from '../listNav';
   import type { BookRow } from '../api';
   import { library } from '../state/library.svelte';
   import Cover from './Cover.svelte';
+  import ListEmpty from './ListEmpty.svelte';
 
   const CARD_WIDTH = 140;
   const CARD_HEIGHT = 210 + 52; // обложка 2:3 + две строки подписи
@@ -31,6 +33,15 @@
     const end = Math.min(library.total, lastRow * perRow);
     for (let i = firstRow * perRow; i < end; i++) out.push({ index: i, row: library.rowAt(i) });
     return out;
+  });
+
+  // Новый список (поиск, сортировка) — с начала; до отрисовки, чтобы не грузить строки старой позиции.
+  $effect.pre(() => {
+    void library.scrollResets;
+    untrack(() => {
+      scrollTop = 0;
+      if (viewport) viewport.scrollTop = 0;
+    });
   });
 
   function scrollToCard(index: number) {
@@ -93,6 +104,8 @@
       </div>
     {/each}
   </div>
+
+  <ListEmpty />
 </div>
 
 <style>

@@ -1,25 +1,32 @@
 <script lang="ts">
   import ArrowDown from '@lucide/svelte/icons/arrow-down';
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
+  import { untrack } from 'svelte';
   import { actions } from '../actions';
-  import { COLUMNS, MIN_COLUMN_WIDTH, type ColumnKey } from '../columns';
+  import type { BookRow } from '../api';
+  import { COLUMN_DEFS, type ColumnKey } from '../columns';
   import { fmt, t } from '../i18n';
   import { handleNavKey } from '../listNav';
-  import type { BookRow } from '../api';
   import { layout } from '../state/layout.svelte';
   import { library } from '../state/library.svelte';
-  import { ui } from '../state/ui.svelte';
+  import ContextMenu, { type MenuEntry } from './ContextMenu.svelte';
+  import ListEmpty from './ListEmpty.svelte';
 
   const ROW_HEIGHT = 26;
   const HEADER_HEIGHT = 28;
   const OVERSCAN = 6;
+  /** На сколько пикселей сдвинуть мышь с нажатой кнопкой, чтобы начать перетаскивать столбец. */
+  const DRAG_THRESHOLD = 5;
 
   let viewport: HTMLDivElement;
+  let header: HTMLDivElement;
   let scrollTop = $state(0);
   // До первого замера считаем, что таблица занимает всё окно: первые строки рисуются сразу.
   let viewportHeight = $state(window.innerHeight);
 
-  const columns = $derived(COLUMNS.map((c) => ({ ...c, width: layout.columnWidths[c.key] ?? c.width })));
+  const columns = $derived(
+    layout.columns.filter((c) => c.visible).map((c) => ({ ...c, align: COLUMN_DEFS.get(c.key)?.align })),
+  );
   const template = $derived(columns.map((c) => `${c.width}px`).join(' '));
   const totalWidth = $derived(columns.reduce((sum, c) => sum + c.width, 0));
 
@@ -34,6 +41,16 @@
   });
 
   const bodyHeight = $derived(viewportHeight - HEADER_HEIGHT);
+
+  // Новый список (поиск, сортировка) показывается с начала. До отрисовки: иначе запросились бы
+  // строки старой позиции прокрутки.
+  $effect.pre(() => {
+    void library.scrollResets;
+    untrack(() => {
+      scrollTop = 0;
+      if (viewport) viewport.scrollTop = 0;
+    });
+  });
 
   function cell(book: BookRow, key: ColumnKey): string {
     switch (key) {
@@ -53,12 +70,13 @@
         return fmt.size(book.size);
       case 'added':
         return fmt.unixDate(book.addedAt);
+      case 'publisher':
+        return book.publisher ?? '';
+      case 'published':
+        return fmt.published(book.published);
+      case 'language':
+        return fmt.language(book.language);
     }
-  }
-
-  function sortBy(column: ColumnKey) {
-    if (!library.toggleSort(column)) ui.notify(t.table.sortLater);
-    else viewport.scrollTop = 0;
   }
 
   function scrollToRow(index: number) {
@@ -82,15 +100,15 @@
     library.click(index, e);
   }
 
+  // --- Ширина столбцов ---
+
   function startResize(e: PointerEvent, key: ColumnKey, startWidth: number) {
     e.preventDefault();
     e.stopPropagation();
     const handle = e.currentTarget as HTMLElement;
     handle.setPointerCapture(e.pointerId);
     const startX = e.clientX;
-    const move = (ev: PointerEvent) => {
-      layout.columnWidths[key] = Math.max(MIN_COLUMN_WIDTH, Math.round(startWidth + ev.clientX - startX));
-    };
+    const move = (ev: PointerEvent) => layout.setColumnWidth(key, startWidth + ev.clientX - startX);
     const up = () => {
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', up);
@@ -100,6 +118,82 @@
     handle.addEventListener('pointermove', move);
     handle.addEventListener('pointerup', up);
     handle.addEventListener('pointercancel', up);
+  }
+
+  // --- Порядок столбцов: перетаскивание заголовка ---
+
+  /** from — номер перетаскиваемого столбца, to — перед каким столбцом его поставить. */
+  let drag = $state<{ from: number; to: number } | null>(null);
+  /** После перетаскивания щелчок по заголовку не должен сортировать. */
+  let suppressClick = false;
+
+  const dropX = $derived(drag ? columns.slice(0, drag.to).reduce((sum, c) => sum + c.width, 0) : 0);
+
+  function dropIndex(clientX: number): number {
+    const x = clientX - header.getBoundingClientRect().left;
+    let edge = 0;
+    for (let i = 0; i < columns.length; i++) {
+      if (x < edge + columns[i].width / 2) return i;
+      edge += columns[i].width;
+    }
+    return columns.length;
+  }
+
+  function onHeaderPointerDown(e: PointerEvent, index: number) {
+    if (e.button !== 0) return;
+    suppressClick = false;
+    const startX = e.clientX;
+    const move = (ev: PointerEvent) => {
+      if (!drag && Math.abs(ev.clientX - startX) < DRAG_THRESHOLD) return;
+      drag = { from: index, to: dropIndex(ev.clientX) };
+    };
+    const done = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', done);
+      window.removeEventListener('pointercancel', done);
+      if (!drag) return;
+      suppressClick = true;
+      if (ev.type === 'pointerup') layout.moveVisibleColumn(drag.from, drag.to);
+      drag = null;
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', done);
+    window.addEventListener('pointercancel', done);
+  }
+
+  function onHeaderClick(key: ColumnKey) {
+    if (suppressClick) {
+      suppressClick = false;
+      return;
+    }
+    void library.toggleSort(key);
+  }
+
+  // --- Меню столбцов (правая кнопка на заголовке) ---
+
+  let menu = $state<{ x: number; y: number } | null>(null);
+
+  function columnMenu(): MenuEntry[] {
+    const visibleCount = layout.columns.filter((c) => c.visible).length;
+    return [
+      { kind: 'title', label: t.table.columnsMenu },
+      ...layout.columns.map(
+        (c): MenuEntry => ({
+          kind: 'check',
+          label: t.columns[c.key],
+          checked: c.visible,
+          disabled: c.visible && visibleCount === 1,
+          action: () => layout.toggleColumn(c.key),
+        }),
+      ),
+      { kind: 'separator' },
+      { kind: 'action', label: t.table.resetColumns, action: () => layout.resetColumns() },
+    ];
+  }
+
+  function onHeaderContextMenu(e: MouseEvent) {
+    e.preventDefault();
+    menu = { x: e.clientX, y: e.clientY };
   }
 </script>
 
@@ -118,15 +212,31 @@
   style:--cols={template}
   style:--table-width="{totalWidth}px"
 >
-  <div class="header" role="row" aria-rowindex="1">
-    {#each columns as col (col.key)}
+  <div
+    class="header"
+    class:dragging={drag !== null}
+    role="row"
+    tabindex="-1"
+    aria-rowindex="1"
+    bind:this={header}
+    oncontextmenu={onHeaderContextMenu}
+  >
+    {#each columns as col, i (col.key)}
       {@const sorted = library.sortColumn === col.key}
       <div
         class="hcell"
+        class:moving={drag?.from === i}
         role="columnheader"
         aria-sort={sorted ? (library.sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
       >
-        <button class="sort" class:end={col.align === 'right'} tabindex="-1" onclick={() => sortBy(col.key)}>
+        <button
+          class="sort"
+          class:end={col.align === 'right'}
+          tabindex="-1"
+          title={t.table.headerHint}
+          onpointerdown={(e) => onHeaderPointerDown(e, i)}
+          onclick={() => onHeaderClick(col.key)}
+        >
           <span class="hlabel">{t.columns[col.key]}</span>
           {#if sorted}
             {#if library.sortDirection === 'asc'}<ArrowUp size={12} />{:else}<ArrowDown size={12} />{/if}
@@ -136,6 +246,9 @@
         <div class="resizer" onpointerdown={(e) => startResize(e, col.key, col.width)}></div>
       </div>
     {/each}
+    {#if drag}
+      <div class="drop" style:left="{dropX}px" aria-hidden="true"></div>
+    {/if}
   </div>
 
   <div class="body" role="rowgroup" style:height="{library.total * ROW_HEIGHT}px">
@@ -165,10 +278,12 @@
     {/each}
   </div>
 
-  {#if library.loaded && library.total === 0 && !library.error}
-    <div class="empty">{t.table.empty}</div>
-  {/if}
+  <ListEmpty top={HEADER_HEIGHT} />
 </div>
+
+{#if menu}
+  <ContextMenu x={menu.x} y={menu.y} items={columnMenu()} onclose={() => (menu = null)} />
+{/if}
 
 <style>
   .viewport {
@@ -295,13 +410,21 @@
     color: inherit;
   }
 
-  .empty {
+  .header.dragging .sort:hover {
+    background: transparent;
+  }
+
+  .hcell.moving {
+    opacity: 0.45;
+  }
+
+  .drop {
     position: absolute;
-    inset: 28px 0 0;
-    display: grid;
-    place-items: center;
-    padding: 24px;
-    color: var(--text-muted);
-    text-align: center;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    margin-left: -1px;
+    background: var(--accent);
+    pointer-events: none;
   }
 </style>
