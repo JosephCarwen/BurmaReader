@@ -1,0 +1,138 @@
+/** Команды и события ядра на Rust (src-tauri/src/commands.rs, state.rs). */
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+
+export interface ApiError {
+  code: string;
+  detail: string;
+}
+
+export interface BookRow {
+  id: number;
+  title: string;
+  authors: string;
+  series: string | null;
+  seriesIndex: number | null;
+  rating: number;
+  tags: string;
+  formats: string;
+  size: number;
+  addedAt: number;
+  /** Версия обложки или null. */
+  cover: number | null;
+}
+
+export interface FormatInfo {
+  format: string;
+  size: number;
+  fileName: string;
+}
+
+export interface BookDetails {
+  id: number;
+  title: string;
+  authors: string[];
+  series: string | null;
+  seriesIndex: number | null;
+  rating: number;
+  tags: string[];
+  formats: FormatInfo[];
+  description: string | null;
+  publisher: string | null;
+  language: string | null;
+  published: string | null;
+  isbn: string | null;
+  addedAt: number;
+  cover: number | null;
+  path: string;
+}
+
+export type FilterKey = 'authors' | 'series' | 'tags' | 'formats' | 'rating';
+
+export interface FilterCategoryData {
+  key: FilterKey;
+  items: { name: string; count: number }[];
+}
+
+export interface LibraryInfo {
+  path: string;
+  total: number;
+  error: ApiError | null;
+}
+
+export interface SortSpec {
+  column: 'title' | 'added';
+  descending: boolean;
+}
+
+export interface ImportProgress {
+  job: number;
+  scanning: boolean;
+  total: number;
+  processed: number;
+  added: number;
+  merged: number;
+  duplicates: number;
+  failed: number;
+}
+
+export interface ImportErrorItem {
+  path: string;
+  code: string;
+  detail: string;
+}
+
+export interface ImportFinished {
+  job: number;
+  progress: Omit<ImportProgress, 'job'>;
+  errors: ImportErrorItem[];
+  cancelled: boolean;
+  elapsedMs: number;
+}
+
+export interface DeleteResult {
+  deleted: number;
+  trashFailed: number;
+}
+
+export interface UiStats {
+  frames: number;
+  maxFrameMs: number;
+  /** Когда случилась самая долгая пауза, мс от начала импорта. */
+  maxFrameAtMs: number;
+  longFrames: number;
+  maxIpcMs: number;
+  ipcCalls: number;
+}
+
+export const api = {
+  libraryInfo: () => invoke<LibraryInfo>('library_info'),
+  listBooks: (sort: SortSpec, offset: number, limit: number) => invoke<BookRow[]>('list_books', { sort, offset, limit }),
+  bookIds: (sort: SortSpec, offset: number, limit: number) => invoke<number[]>('book_ids', { sort, offset, limit }),
+  bookDetails: (id: number) => invoke<BookDetails>('book_details', { id }),
+  filterTree: () => invoke<FilterCategoryData[]>('filter_tree'),
+  importBooks: (paths: string[]) => invoke<number>('import_books', { paths }),
+  cancelImport: () => invoke<void>('cancel_import'),
+  deleteBooks: (ids: number[]) => invoke<DeleteResult>('delete_books', { ids }),
+  switchLibrary: (path: string) => invoke<LibraryInfo>('switch_library', { path }),
+  reportUiStats: (stats: UiStats) => invoke<void>('report_ui_stats', { stats }),
+};
+
+export const events = {
+  onLibraryChanged: (cb: () => void): Promise<UnlistenFn> => listen('library-changed', () => cb()),
+  onImportProgress: (cb: (p: ImportProgress) => void): Promise<UnlistenFn> =>
+    listen<ImportProgress>('import-progress', (e) => cb(e.payload)),
+  onImportFinished: (cb: (f: ImportFinished) => void): Promise<UnlistenFn> =>
+    listen<ImportFinished>('import-finished', (e) => cb(e.payload)),
+};
+
+const coverBase = navigator.userAgent.includes('Windows') ? 'http://cover.localhost' : 'cover://localhost';
+
+/** URL миниатюры обложки; версия в URL позволяет кэшировать картинку бессрочно. */
+export function coverUrl(id: number, version: number): string {
+  return `${coverBase}/${id}?v=${version}`;
+}
+
+export function isApiError(value: unknown): value is ApiError {
+  return typeof value === 'object' && value !== null && 'code' in value && 'detail' in value;
+}

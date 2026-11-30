@@ -1,11 +1,34 @@
 <script lang="ts">
   import BookOpen from '@lucide/svelte/icons/book-open';
   import { actions } from '../actions';
+  import { api, type BookDetails } from '../api';
   import { fmt, t } from '../i18n';
   import { library } from '../state/library.svelte';
-  import CoverPlaceholder from './CoverPlaceholder.svelte';
+  import Cover from './Cover.svelte';
 
-  const book = $derived(library.currentBook);
+  let book = $state<BookDetails | null>(null);
+
+  $effect(() => {
+    const id = library.currentId;
+    void library.dataVersion;
+    if (id === null) {
+      book = null;
+      return;
+    }
+    let cancelled = false;
+    api
+      .bookDetails(id)
+      .then((details) => {
+        if (!cancelled) book = details;
+      })
+      .catch(() => {
+        if (!cancelled) book = null;
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
+
   const others = $derived(book && library.selected.has(book.id) ? library.selected.size - 1 : library.selected.size);
 
   const quote = (s: string) => (/\s/.test(s) ? `"${s}"` : s);
@@ -16,7 +39,7 @@
   {#if book}
     <div class="scroll">
       <div class="cover">
-        <CoverPlaceholder {book} />
+        <Cover id={book.id} version={book.cover} title={book.title} author={book.authors.join(', ')} />
       </div>
 
       <h2 class="title">{book.title}</h2>
@@ -37,36 +60,55 @@
 
       <dl class="meta">
         {#if book.series}
+          {@const series = book.series}
           <dt>{t.details.series}</dt>
           <dd>
-            <button class="link" onclick={() => search('series:', book.series!)}>{book.series}</button>
-            [{book.seriesIndex}]
+            <button class="link" onclick={() => search('series:', series)}>{series}</button>
+            {#if book.seriesIndex !== null}[{book.seriesIndex}]{/if}
           </dd>
         {/if}
-        <dt>{t.details.tags}</dt>
-        <dd class="chips">
-          {#each book.tags as tag (tag)}
-            <button class="chip" onclick={() => search('tag:', tag)}>{tag}</button>
-          {/each}
-        </dd>
+        {#if book.tags.length}
+          <dt>{t.details.tags}</dt>
+          <dd class="chips">
+            {#each book.tags as tag (tag)}
+              <button class="chip" onclick={() => search('tag:', tag)}>{tag}</button>
+            {/each}
+          </dd>
+        {/if}
         <dt>{t.details.formats}</dt>
         <dd class="chips">
-          {#each book.formats as format (format)}
-            <span class="chip format">{format}</span>
+          {#each book.formats as f (f.format)}
+            <span class="chip format" title={f.fileName}>{fmt.formatLabel(f.format)} · {fmt.size(f.size)}</span>
           {/each}
         </dd>
         {#if book.rating}
           <dt>{t.details.rating}</dt>
           <dd class="stars">{fmt.stars(book.rating)}</dd>
         {/if}
-        <dt>{t.details.size}</dt>
-        <dd>{fmt.size(book.sizeBytes)}</dd>
+        {#if book.published}
+          <dt>{t.details.published}</dt>
+          <dd>{book.published}</dd>
+        {/if}
+        {#if book.publisher}
+          <dt>{t.details.publisher}</dt>
+          <dd>{book.publisher}</dd>
+        {/if}
+        {#if book.language}
+          <dt>{t.details.language}</dt>
+          <dd>{book.language}</dd>
+        {/if}
+        {#if book.isbn}
+          <dt>{t.details.isbn}</dt>
+          <dd class="selectable">{book.isbn}</dd>
+        {/if}
         <dt>{t.details.added}</dt>
-        <dd>{fmt.date(book.added)}</dd>
+        <dd>{fmt.unixDate(book.addedAt)}</dd>
       </dl>
 
-      <h3 class="panel-title section">{t.details.description}</h3>
-      <p class="description">{book.description}</p>
+      {#if book.description}
+        <h3 class="panel-title section">{t.details.description}</h3>
+        <p class="description">{book.description}</p>
+      {/if}
     </div>
   {:else}
     <div class="empty muted">{t.details.empty}</div>
@@ -124,6 +166,11 @@
 
   dd {
     min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .selectable {
+    user-select: text;
   }
 
   .chips {
@@ -147,7 +194,6 @@
   }
 
   .format {
-    font-weight: 600;
     font-size: 11px;
   }
 
@@ -175,6 +221,7 @@
 
   .description {
     line-height: 1.5;
+    white-space: pre-line;
     user-select: text;
   }
 

@@ -2,9 +2,9 @@
   import { actions } from '../actions';
   import { t } from '../i18n';
   import { handleNavKey } from '../listNav';
-  import type { Book } from '../mock';
+  import type { BookRow } from '../api';
   import { library } from '../state/library.svelte';
-  import CoverPlaceholder from './CoverPlaceholder.svelte';
+  import Cover from './Cover.svelte';
 
   const CARD_WIDTH = 140;
   const CARD_HEIGHT = 210 + 52; // обложка 2:3 + две строки подписи
@@ -26,9 +26,10 @@
   const firstRow = $derived(Math.max(0, Math.floor((scrollTop - PAD) / ROW_STEP) - OVERSCAN_ROWS));
   const lastRow = $derived(Math.min(rowCount, Math.ceil((scrollTop + height) / ROW_STEP) + OVERSCAN_ROWS));
   const cards = $derived.by(() => {
-    const out: Book[] = [];
+    void library.revision;
+    const out: { index: number; row: BookRow | undefined }[] = [];
     const end = Math.min(library.total, lastRow * perRow);
-    for (let i = firstRow * perRow; i < end; i++) out.push(library.bookAt(i));
+    for (let i = firstRow * perRow; i < end; i++) out.push({ index: i, row: library.rowAt(i) });
     return out;
   });
 
@@ -65,25 +66,30 @@
   aria-multiselectable="true"
 >
   <div class="canvas" style:height="{PAD * 2 + rowCount * ROW_STEP - GAP_Y}px">
-    {#each cards as book (book.index)}
+    {#each cards as { index, row } (row ? `${index}:${row.id}` : index)}
+      {@const selected = row !== undefined && library.selected.has(row.id)}
       <div
         class="card"
-        class:selected={library.selected.has(book.id)}
-        class:current={library.currentIndex === book.index}
+        class:selected
+        class:current={library.currentIndex === index}
         role="option"
         tabindex="-1"
-        aria-selected={library.selected.has(book.id)}
-        title="{book.title} — {book.authors.join(', ')}"
-        style:transform="translate({offsetX + (book.index % perRow) * (CARD_WIDTH + GAP_X)}px, {PAD +
-          Math.floor(book.index / perRow) * ROW_STEP}px)"
-        onmousedown={(e) => onCardMouseDown(e, book.index)}
+        aria-selected={selected}
+        title={row ? `${row.title} — ${row.authors}` : undefined}
+        style:transform="translate({offsetX + (index % perRow) * (CARD_WIDTH + GAP_X)}px, {PAD +
+          Math.floor(index / perRow) * ROW_STEP}px)"
+        onmousedown={(e) => onCardMouseDown(e, index)}
         ondblclick={actions.read}
       >
-        <CoverPlaceholder {book} />
-        <div class="caption">
-          <div class="title">{book.title}</div>
-          <div class="author">{book.authors.join(', ')}</div>
-        </div>
+        {#if row}
+          <Cover id={row.id} version={row.cover} title={row.title} author={row.authors} />
+          <div class="caption">
+            <div class="title">{row.title}</div>
+            <div class="author">{row.authors}</div>
+          </div>
+        {:else}
+          <div class="pending"></div>
+        {/if}
       </div>
     {/each}
   </div>
@@ -124,6 +130,12 @@
 
   .viewport:focus .card.current {
     box-shadow: 0 0 0 2px var(--accent);
+  }
+
+  .pending {
+    aspect-ratio: 2 / 3;
+    border-radius: 3px;
+    background: var(--surface-alt);
   }
 
   .caption {

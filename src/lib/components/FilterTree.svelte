@@ -6,14 +6,82 @@
   import Tag from '@lucide/svelte/icons/tag';
   import Users from '@lucide/svelte/icons/users';
   import { fmt, t } from '../i18n';
-  import { getFilterCategories, type FilterCategory, type FilterCategoryKey, type FilterItem } from '../mock';
+  import { api, type FilterCategoryData, type FilterKey } from '../api';
   import { library } from '../state/library.svelte';
 
+  interface FilterItem {
+    label: string;
+    /** Значение после префикса в строке поиска. */
+    value: string;
+    count: number;
+  }
+
+  interface FilterCategory {
+    key: FilterKey;
+    prefix: string;
+    items: FilterItem[];
+  }
+
   const ICONS = { authors: Users, series: Library, tags: Tag, formats: FileType, rating: Star };
+  const PREFIXES: Record<FilterKey, string> = {
+    authors: 'author:',
+    series: 'series:',
+    tags: 'tag:',
+    formats: 'format:',
+    rating: 'rating:',
+  };
+  /** Во время импорта дерево перечитывается не чаще раза в этот срок. */
+  const RELOAD_INTERVAL_MS = 1000;
 
-  const categories = getFilterCategories(t.filters.noRating, fmt.stars);
+  const quoted = (s: string) => (/\s/.test(s) ? `"${s}"` : s);
 
-  let expanded = $state<Record<FilterCategoryKey, boolean>>({
+  function toItem(key: FilterKey, name: string, count: number): FilterItem {
+    switch (key) {
+      case 'formats':
+        return { label: fmt.formatLabel(name), value: name.toLowerCase(), count };
+      case 'rating':
+        return { label: name === '0' ? t.filters.noRating : fmt.stars(Number(name)), value: name, count };
+      default:
+        return { label: name, value: quoted(name), count };
+    }
+  }
+
+  function toCategories(data: FilterCategoryData[]): FilterCategory[] {
+    return data.map((c) => ({
+      key: c.key,
+      prefix: PREFIXES[c.key],
+      items: c.items.map((i) => toItem(c.key, i.name, i.count)),
+    }));
+  }
+
+  let categories = $state<FilterCategory[]>([]);
+  let lastLoad = -Infinity;
+  let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function load() {
+    lastLoad = performance.now();
+    api
+      .filterTree()
+      .then((data) => (categories = toCategories(data)))
+      .catch((err) => console.error('filter_tree', err));
+  }
+
+  $effect(() => {
+    void library.dataVersion;
+    if (reloadTimer) return;
+    const wait = Math.max(0, lastLoad + RELOAD_INTERVAL_MS - performance.now());
+    // Первую загрузку не откладываем: в ещё скрытом окне таймеры тормозятся до секунды.
+    if (wait === 0) {
+      load();
+      return;
+    }
+    reloadTimer = setTimeout(() => {
+      reloadTimer = undefined;
+      load();
+    }, wait);
+  });
+
+  let expanded = $state<Record<FilterKey, boolean>>({
     authors: true,
     series: false,
     tags: true,

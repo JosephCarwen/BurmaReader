@@ -23,4 +23,14 @@ export const fmt = {
     return `${sizeFormats[digits].format(value)} ${units[unit]}`;
   },
   stars: (rating: number) => '★'.repeat(rating) + '☆'.repeat(5 - rating),
+  /** Дата из секунд Unix. */
+  unixDate: (seconds: number) => dateFormat.format(new Date(seconds * 1000)),
+  /** «EPUB, FBZ» → «EPUB, FB2.ZIP». */
+  formats: (codes: string) =>
+    codes
+      .split(', ')
+      .filter(Boolean)
+      .map((c) => t.formatLabels[c] ?? c)
+      .join(', '),
+  formatLabel: (code: string) => t.formatLabels[code] ?? code,
 };

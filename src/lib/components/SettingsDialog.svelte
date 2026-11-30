@@ -1,7 +1,12 @@
 <script lang="ts">
   import X from '@lucide/svelte/icons/x';
+  import { open } from '@tauri-apps/plugin-dialog';
   import { onMount } from 'svelte';
+  import { api } from '../api';
+  import { errorText } from '../errors';
   import { t } from '../i18n';
+  import { importer } from '../state/importer.svelte';
+  import { library } from '../state/library.svelte';
   import { theme, type ThemeChoice } from '../state/theme.svelte';
   import { ui } from '../state/ui.svelte';
 
@@ -13,7 +18,23 @@
     { value: 'system', label: t.settings.themeSystem },
   ];
 
+  let libraryError = $state<string | null>(null);
+
   onMount(() => dialog.showModal());
+
+  async function chooseLibrary() {
+    const path = await open({ directory: true, multiple: false, title: t.settings.library });
+    if (typeof path !== 'string') return;
+    try {
+      await api.switchLibrary(path);
+      libraryError = null;
+      library.clearSelection();
+      await library.refresh();
+      ui.notify(t.settings.switched);
+    } catch (err) {
+      libraryError = errorText(err);
+    }
+  }
 </script>
 
 <dialog bind:this={dialog} onclose={() => (ui.settingsOpen = false)} aria-labelledby="settings-title">
@@ -46,10 +67,13 @@
     <fieldset>
       <legend>{t.settings.library}</legend>
       <div class="path-row">
-        <input class="path" readonly value={t.settings.libraryNotSet} aria-label={t.settings.library} />
-        <button type="button" class="button" disabled>{t.settings.choose}</button>
+        <input class="path" readonly value={library.path} title={library.path} aria-label={t.settings.library} />
+        <button type="button" class="button" disabled={importer.running} onclick={chooseLibrary}>{t.settings.choose}</button>
       </div>
-      <p class="muted note">{t.settings.libraryLater}</p>
+      {#if libraryError}
+        <p class="note error">{libraryError}</p>
+      {/if}
+      <p class="muted note">{t.settings.libraryHint}</p>
     </fieldset>
 
     <footer>
@@ -140,5 +164,9 @@
   .note {
     margin-top: 6px;
     font-size: 12px;
+  }
+
+  .error {
+    color: var(--icon-remove);
   }
 </style>

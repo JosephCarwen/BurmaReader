@@ -5,9 +5,10 @@
   import { COLUMNS, MIN_COLUMN_WIDTH, type ColumnKey } from '../columns';
   import { fmt, t } from '../i18n';
   import { handleNavKey } from '../listNav';
-  import type { Book } from '../mock';
+  import type { BookRow } from '../api';
   import { layout } from '../state/layout.svelte';
   import { library } from '../state/library.svelte';
+  import { ui } from '../state/ui.svelte';
 
   const ROW_HEIGHT = 26;
   const HEADER_HEIGHT = 28;
@@ -24,33 +25,40 @@
 
   const first = $derived(Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN));
   const last = $derived(Math.min(library.total, Math.ceil((scrollTop + viewportHeight) / ROW_HEIGHT) + OVERSCAN));
+  /** Видимые строки; row === undefined, пока порция загружается. */
   const rows = $derived.by(() => {
-    const out: Book[] = [];
-    for (let i = first; i < last; i++) out.push(library.bookAt(i));
+    void library.revision;
+    const out: { index: number; row: BookRow | undefined }[] = [];
+    for (let i = first; i < last; i++) out.push({ index: i, row: library.rowAt(i) });
     return out;
   });
 
   const bodyHeight = $derived(viewportHeight - HEADER_HEIGHT);
 
-  function cell(book: Book, key: ColumnKey): string {
+  function cell(book: BookRow, key: ColumnKey): string {
     switch (key) {
       case 'title':
         return book.title;
       case 'authors':
-        return book.authors.join(' & ');
+        return book.authors;
       case 'series':
-        return book.series ? `${book.series} [${book.seriesIndex}]` : '';
+        return book.series ? `${book.series} [${book.seriesIndex ?? '?'}]` : '';
       case 'rating':
         return book.rating ? fmt.stars(book.rating) : '';
       case 'tags':
-        return book.tags.join(', ');
+        return book.tags;
       case 'formats':
-        return book.formats.join(', ');
+        return fmt.formats(book.formats);
       case 'size':
-        return fmt.size(book.sizeBytes);
+        return fmt.size(book.size);
       case 'added':
-        return fmt.date(book.added);
+        return fmt.unixDate(book.addedAt);
     }
+  }
+
+  function sortBy(column: ColumnKey) {
+    if (!library.toggleSort(column)) ui.notify(t.table.sortLater);
+    else viewport.scrollTop = 0;
   }
 
   function scrollToRow(index: number) {
@@ -118,7 +126,7 @@
         role="columnheader"
         aria-sort={sorted ? (library.sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
       >
-        <button class="sort" class:end={col.align === 'right'} tabindex="-1" onclick={() => library.toggleSort(col.key)}>
+        <button class="sort" class:end={col.align === 'right'} tabindex="-1" onclick={() => sortBy(col.key)}>
           <span class="hlabel">{t.columns[col.key]}</span>
           {#if sorted}
             {#if library.sortDirection === 'asc'}<ArrowUp size={12} />{:else}<ArrowDown size={12} />{/if}
@@ -131,30 +139,33 @@
   </div>
 
   <div class="body" role="rowgroup" style:height="{library.total * ROW_HEIGHT}px">
-    {#each rows as book (book.index)}
+    {#each rows as { index, row } (index)}
+      {@const selected = row !== undefined && library.selected.has(row.id)}
       <div
         class="row"
-        class:odd={book.index % 2 === 1}
-        class:selected={library.selected.has(book.id)}
-        class:current={library.currentIndex === book.index}
+        class:odd={index % 2 === 1}
+        class:selected
+        class:current={library.currentIndex === index}
         role="row"
         tabindex="-1"
-        aria-rowindex={book.index + 2}
-        aria-selected={library.selected.has(book.id)}
-        style:transform="translateY({book.index * ROW_HEIGHT}px)"
-        onmousedown={(e) => onRowMouseDown(e, book.index)}
+        aria-rowindex={index + 2}
+        aria-selected={selected}
+        style:transform="translateY({index * ROW_HEIGHT}px)"
+        onmousedown={(e) => onRowMouseDown(e, index)}
         ondblclick={actions.read}
       >
-        {#each columns as col (col.key)}
-          <div class="cell {col.align ?? 'left'}" class:stars={col.key === 'rating'} role="gridcell">
-            {cell(book, col.key)}
-          </div>
-        {/each}
+        {#if row}
+          {#each columns as col (col.key)}
+            <div class="cell {col.align ?? 'left'}" class:stars={col.key === 'rating'} role="gridcell">
+              {cell(row, col.key)}
+            </div>
+          {/each}
+        {/if}
       </div>
     {/each}
   </div>
 
-  {#if library.total === 0}
+  {#if library.loaded && library.total === 0 && !library.error}
     <div class="empty">{t.table.empty}</div>
   {/if}
 </div>

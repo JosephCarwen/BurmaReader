@@ -1,7 +1,10 @@
 <script lang="ts">
   import BookTable from './lib/components/BookTable.svelte';
   import CoverGrid from './lib/components/CoverGrid.svelte';
+  import FolderOpen from '@lucide/svelte/icons/folder-open';
   import DetailsPanel from './lib/components/DetailsPanel.svelte';
+  import DropOverlay from './lib/components/DropOverlay.svelte';
+  import ImportReport from './lib/components/ImportReport.svelte';
   import FilterTree from './lib/components/FilterTree.svelte';
   import SearchBar from './lib/components/SearchBar.svelte';
   import SettingsDialog from './lib/components/SettingsDialog.svelte';
@@ -9,7 +12,10 @@
   import StatusBar from './lib/components/StatusBar.svelte';
   import Toast from './lib/components/Toast.svelte';
   import Toolbar from './lib/components/Toolbar.svelte';
+  import { t } from './lib/i18n';
+  import { importer } from './lib/state/importer.svelte';
   import { layout } from './lib/state/layout.svelte';
+  import { library } from './lib/state/library.svelte';
   import { ui } from './lib/state/ui.svelte';
 </script>
 
@@ -26,7 +32,17 @@
     {/if}
 
     <section class="center">
-      {#if layout.viewMode === 'table'}
+      {#if library.error}
+        <div class="library-error">
+          <h2>{t.library.unavailable}</h2>
+          <p class="muted path">{library.path}</p>
+          <p>{t.errors[library.error.code] ?? t.errors.other}</p>
+          <button class="button" onclick={() => (ui.settingsOpen = true)}>
+            <FolderOpen size={16} />
+            {t.library.choose}
+          </button>
+        </div>
+      {:else if layout.viewMode === 'table'}
         <BookTable />
       {:else}
         <CoverGrid />
@@ -47,6 +63,10 @@
 {#if ui.settingsOpen}
   <SettingsDialog />
 {/if}
+{#if importer.reportOpen}
+  <ImportReport />
+{/if}
+<DropOverlay />
 <Toast />
 
 <style>
@@ -75,5 +95,26 @@
     flex-direction: column;
     min-width: 0;
     background: var(--surface);
+  }
+
+  .library-error {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: 100%;
+    padding: 24px;
+    text-align: center;
+  }
+
+  .library-error h2 {
+    font-size: 16px;
+  }
+
+  .library-error .path {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    user-select: text;
   }
 </style>

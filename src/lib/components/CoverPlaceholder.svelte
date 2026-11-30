@@ -1,20 +1,18 @@
 <script lang="ts">
-  import type { Book } from '../mock';
+  let { id, title, author }: { id: number; title: string; author: string } = $props();
 
-  let { book }: { book: Book } = $props();
-
-  // Пока настоящих обложек нет, рисуем обложку-заглушку с цветом, зависящим от книги.
-  const hue = $derived((book.id * 47) % 360);
+  // Обложка-заглушка для книг без обложки: цвет зависит от книги.
+  const hue = $derived((id * 47) % 360);
   // Длинное слово не должно рваться посередине: уменьшаем шрифт под самое длинное слово.
-  const longestWord = $derived(Math.max(...book.title.split(/\s+/).map((w) => w.length)));
+  const longestWord = $derived(Math.max(1, ...title.split(/\s+/).map((w) => w.length)));
   const titleSize = $derived(Math.min(11, 108 / longestWord));
 </script>
 
 <div class="cover" style:--hue={hue} style:--title-size="{titleSize}cqw" aria-hidden="true">
   <div class="frame">
-    <div class="title">{book.title}</div>
+    <div class="title">{title}</div>
     <div class="rule"></div>
-    <div class="author">{book.authors[0]}</div>
+    <div class="author">{author}</div>
   </div>
 </div>
 

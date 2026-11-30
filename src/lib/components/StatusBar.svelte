@@ -5,12 +5,18 @@
   import PanelRight from '@lucide/svelte/icons/panel-right';
   import Sun from '@lucide/svelte/icons/sun';
   import Table from '@lucide/svelte/icons/table';
+  import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+  import X from '@lucide/svelte/icons/x';
   import { t } from '../i18n';
+  import { importer } from '../state/importer.svelte';
   import { layout } from '../state/layout.svelte';
   import { library } from '../state/library.svelte';
   import { theme } from '../state/theme.svelte';
 
   const dark = $derived(theme.effective === 'dark');
+  const progress = $derived(importer.progress);
+  const percent = $derived(progress && progress.total > 0 ? (progress.processed / progress.total) * 100 : 0);
+  const failedCount = $derived(importer.last?.errors.length ?? 0);
 </script>
 
 <footer class="statusbar">
@@ -18,6 +24,21 @@
   {#if library.selected.size > 0}
     <span class="sep">·</span>
     <span>{t.status.selected(library.selected.size)}</span>
+  {/if}
+
+  {#if importer.running}
+    <div class="import" role="status">
+      <span>{progress && !progress.scanning ? t.import.progress(progress.processed, progress.total) : t.import.scanning}</span>
+      <div class="bar" aria-hidden="true"><div class="fill" style:width="{percent}%"></div></div>
+      <button class="icon-button" title={t.import.cancel} aria-label={t.import.cancel} onclick={() => importer.cancel()}>
+        <X size={14} />
+      </button>
+    </div>
+  {:else if failedCount > 0}
+    <button class="icon-button errors" onclick={() => (importer.reportOpen = true)}>
+      <TriangleAlert size={14} />
+      <span>{t.import.errorsButton(failedCount)}</span>
+    </button>
   {/if}
 
   <div class="spacer"></div>
@@ -88,6 +109,35 @@
     font-size: 12px;
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
+  }
+
+  .import {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: 12px;
+    color: var(--text);
+  }
+
+  .bar {
+    width: 140px;
+    height: 6px;
+    overflow: hidden;
+    border-radius: 3px;
+    background: var(--border);
+  }
+
+  .fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.15s linear;
+  }
+
+  .errors {
+    margin-left: 12px;
+    padding: 0 6px;
+    color: var(--icon-remove);
+    font-size: 12px;
   }
 
   .sep {

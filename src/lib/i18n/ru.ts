@@ -18,6 +18,9 @@ export const ru = {
     label: 'Основные действия',
     add: 'Добавить',
     addHint: 'Добавить книги в библиотеку',
+    addMenu: 'Другие способы добавления',
+    addFiles: 'Добавить файлы…',
+    addFolder: 'Добавить папку с книгами…',
     edit: 'Изменить метаданные',
     editHint: 'Изменить метаданные выбранных книг',
     read: 'Читать',
@@ -67,7 +70,40 @@ export const ru = {
 
   table: {
     label: 'Список книг',
-    empty: 'В библиотеке пока нет книг. Нажмите «Добавить» или перетащите файлы в окно.',
+    empty: 'В библиотеке пока нет книг. Нажмите «Добавить» или перетащите файлы и папки в окно.',
+    sortLater: 'Сортировка по этому столбцу появится на этапе 3',
+  },
+
+  library: {
+    unavailable: 'Не удалось открыть библиотеку',
+    choose: 'Выбрать другую папку…',
+  },
+
+  import: {
+    filterName: 'Книги (EPUB, FB2, FB2.ZIP, PDF)',
+    scanning: 'Поиск книг…',
+    progress: (done: number, total: number) => `Импорт: ${num(done)} из ${num(total)}`,
+    cancel: 'Остановить импорт',
+    added: (n: number) => `Добавлено ${num(n)} ${books(n)}`,
+    merged: (n: number) => `новых форматов: ${num(n)}`,
+    duplicates: (n: number) => `уже были в библиотеке: ${num(n)}`,
+    failed: (n: number) => `ошибок: ${num(n)}`,
+    nothing: 'Книг для импорта не найдено',
+    cancelled: 'Импорт остановлен',
+    errorsButton: (n: number) => `Ошибки импорта: ${num(n)}`,
+    reportTitle: 'Не удалось импортировать',
+    reportClose: 'Закрыть',
+    dropHint: 'Отпустите, чтобы добавить книги',
+    dropFormats: 'EPUB, FB2, FB2.ZIP и PDF — файлы и папки',
+  },
+
+  remove: {
+    title: 'Удаление книг',
+    confirm: (n: number) => `Удалить ${num(n)} ${books(n)} из библиотеки?\n\nФайлы будут перемещены в Корзину.`,
+    ok: 'Удалить',
+    cancel: 'Отмена',
+    done: (n: number) => `Удалено: ${num(n)} ${books(n)}`,
+    trashFailed: (n: number) => `Не удалось переместить в Корзину папок: ${num(n)}. Они остались в папке библиотеки.`,
   },
 
   grid: {
@@ -84,6 +120,10 @@ export const ru = {
     rating: 'Рейтинг',
     size: 'Размер',
     added: 'Добавлена',
+    published: 'Издана',
+    publisher: 'Издатель',
+    language: 'Язык',
+    isbn: 'ISBN',
     description: 'Описание',
     alsoSelected: (n: number) => `И ещё ${num(n)} ${books(n)} в выделении`,
   },
@@ -114,18 +154,36 @@ export const ru = {
     themeDark: 'Тёмная',
     themeSystem: 'Как в системе',
     library: 'Папка библиотеки',
-    libraryNotSet: 'не выбрана',
     choose: 'Выбрать…',
-    libraryLater: 'Выбор папки библиотеки появится вместе с импортом книг.',
+    libraryHint: 'Книги копируются сюда по схеме «Автор/Название», как в Calibre. Можно выбрать пустую папку или папку другой библиотеки BurmaReader.',
+    switched: 'Библиотека открыта',
     close: 'Закрыть',
   },
 
   stub: {
-    add: 'Импорт книг появится на этапе 2',
     edit: 'Редактор метаданных появится на этапе 3',
     read: 'Читалка появится на этапе 4',
-    remove: 'Удаление книг появится на этапе 2',
   },
+
+  /** Подписи форматов там, где код в базе не совпадает с привычным названием. */
+  formatLabels: {
+    FBZ: 'FB2.ZIP',
+  } as Record<string, string>,
+
+  /** Тексты ошибок ядра по их коду (src-tauri/src/error.rs). */
+  errors: {
+    db: 'Ошибка базы данных',
+    io: 'Ошибка чтения или записи файла',
+    invalid_book: 'Файл повреждён или это не книга',
+    invalid_image: 'Не удалось прочитать обложку',
+    unsupported_format: 'Формат не поддерживается',
+    calibre_library: 'В этой папке библиотека Calibre. Выберите другую папку: импорт из Calibre появится позже.',
+    library_too_new: 'Библиотека создана более новой версией BurmaReader',
+    library_unavailable: 'Библиотека недоступна',
+    import_running: 'Дождитесь окончания импорта',
+    not_found: 'Книга не найдена',
+    other: 'Что-то пошло не так',
+  } as Record<string, string>,
 
   units: {
     bytes: ['Б', 'КБ', 'МБ', 'ГБ'],

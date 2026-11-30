@@ -21,7 +21,7 @@ export function handleNavKey(e: KeyboardEvent, steps: NavSteps): number | null {
 
   if (ctrl && e.key.toLowerCase() === 'a') {
     e.preventDefault();
-    library.selectAll();
+    void library.selectAll();
     return null;
   }
   if (e.key === 'Enter') {
@@ -31,7 +31,7 @@ export function handleNavKey(e: KeyboardEvent, steps: NavSteps): number | null {
   }
   if (e.key === 'Delete') {
     e.preventDefault();
-    actions.remove();
+    void actions.remove();
     return null;
   }
 
@@ -70,7 +70,7 @@ export function handleNavKey(e: KeyboardEvent, steps: NavSteps): number | null {
 
   e.preventDefault();
   next = Math.min(total - 1, Math.max(0, next));
-  if (e.shiftKey) library.selectRange(next, ctrl);
-  else library.selectOnly(next);
+  if (e.shiftKey) void library.selectRange(next, ctrl);
+  else void library.selectOnly(next);
   return next;
 }
