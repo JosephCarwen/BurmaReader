@@ -3,7 +3,6 @@
   import { actions } from '../actions';
   import { t } from '../i18n';
   import { handleNavKey } from '../listNav';
-  import type { BookRow } from '../api';
   import { library } from '../state/library.svelte';
   import Cover from './Cover.svelte';
   import ListEmpty from './ListEmpty.svelte';
@@ -29,10 +28,9 @@
   const lastRow = $derived(Math.min(rowCount, Math.ceil((scrollTop + height) / ROW_STEP) + OVERSCAN_ROWS));
   const cards = $derived.by(() => {
     void library.revision;
-    const out: { index: number; row: BookRow | undefined }[] = [];
+    const start = firstRow * perRow;
     const end = Math.min(library.total, lastRow * perRow);
-    for (let i = firstRow * perRow; i < end; i++) out.push({ index: i, row: library.rowAt(i) });
-    return out;
+    return library.rows(start, end).map((row, i) => ({ index: start + i, row }));
   });
 
   // Новый список (поиск, сортировка) — с начала; до отрисовки, чтобы не грузить строки старой позиции.

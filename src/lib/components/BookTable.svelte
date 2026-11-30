@@ -35,9 +35,7 @@
   /** Видимые строки; row === undefined, пока порция загружается. */
   const rows = $derived.by(() => {
     void library.revision;
-    const out: { index: number; row: BookRow | undefined }[] = [];
-    for (let i = first; i < last; i++) out.push({ index: i, row: library.rowAt(i) });
-    return out;
+    return library.rows(first, last).map((row, i) => ({ index: first + i, row }));
   });
 
   const bodyHeight = $derived(viewportHeight - HEADER_HEIGHT);

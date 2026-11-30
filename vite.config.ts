@@ -19,5 +19,10 @@ export default defineConfig({
     target: 'es2023',
     modulePreload: { polyfill: false },
     reportCompressedSize: false,
+    rolldownOptions: {
+      // Один файл скриптов: отдельные чанки (редакторы метаданных) добавляют запросы при запуске,
+      // а их ленивая загрузка экономит меньше, чем стоит (~20 КБ кода).
+      output: { codeSplitting: false },
+    },
   },
 });

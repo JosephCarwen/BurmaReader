@@ -9,6 +9,11 @@ export type SortDirection = 'asc' | 'desc';
 /** Строки приходят из ядра порциями по CHUNK; в памяти держим не больше MAX_CHUNKS порций. */
 const CHUNK = 100;
 const MAX_CHUNKS = 40;
+/**
+ * Сколько порций может грузиться одновременно. Запросы к базе идут по одному соединению,
+ * поэтому при быстрой прокрутке очередь из пролистанных порций задержала бы нужные.
+ */
+const MAX_LOADS = 2;
 const SORT_STORAGE_KEY = 'burma.sort';
 /** Столбцы, которые при первом щелчке сортируются по убыванию (сначала новые, лучшие, большие). */
 const DESCENDING_FIRST = new Set<ColumnKey>(['added', 'rating', 'size', 'published']);
@@ -83,6 +88,8 @@ class LibraryState {
 
   #chunks = new Map<number, Chunk>();
   #pending = new Map<number, Promise<void>>();
+  /** Порции, нужные для показа сейчас (по порядку важности); пролистанные сюда не попадают. */
+  #queue: number[] = [];
   #generation = 0;
   #lastChunk = 0;
   /** Номер последнего запроса поиска/сортировки: ответы на устаревшие запросы отбрасываются. */
@@ -145,6 +152,7 @@ class LibraryState {
     this.total = page.total ?? page.rows.length;
     this.#generation++;
     this.#pending.clear();
+    this.#queue = [];
     if (fresh) {
       this.#chunks.clear();
       this.anchorIndex = null;
@@ -205,12 +213,46 @@ class LibraryState {
     }
   }
 
-  /** Строка по номеру или undefined, если её порция ещё загружается. */
-  rowAt(index: number): BookRow | undefined {
-    const c = Math.floor(index / CHUNK);
+  #fresh(c: number): Chunk | undefined {
     const chunk = this.#chunks.get(c);
-    if (!chunk || chunk.generation !== this.#generation) void this.#load(c);
-    return chunk?.rows[index - c * CHUNK];
+    return chunk && chunk.generation === this.#generation ? chunk : undefined;
+  }
+
+  /** Строка по номеру, если её порция уже загружена (устаревшая — тоже: она видна до обновления). */
+  #rowAt(index: number): BookRow | undefined {
+    const c = Math.floor(index / CHUNK);
+    return this.#chunks.get(c)?.rows[index - c * CHUNK];
+  }
+
+  /**
+   * Видимые строки с first по last - 1 (undefined — порция ещё грузится). Недостающие порции
+   * этого диапазона ставятся в очередь вместо прежних: пролистанные порции не запрашиваются.
+   * Когда видимое загружено, заранее подгружаются соседние порции.
+   */
+  rows(first: number, last: number): (BookRow | undefined)[] {
+    const out: (BookRow | undefined)[] = [];
+    const missing: number[] = [];
+    for (let i = first; i < last; i++) {
+      const c = Math.floor(i / CHUNK);
+      if (!this.#fresh(c) && !missing.includes(c)) missing.push(c);
+      out.push(this.#rowAt(i));
+    }
+    if (missing.length === 0 && last > first) {
+      const lastChunk = Math.ceil(this.total / CHUNK) - 1;
+      for (const c of [Math.floor((last - 1) / CHUNK) + 1, Math.floor(first / CHUNK) - 1]) {
+        if (c >= 0 && c <= lastChunk && !this.#fresh(c)) missing.push(c);
+      }
+    }
+    this.#queue = missing;
+    this.#pump();
+    return out;
+  }
+
+  #pump(): void {
+    while (this.#pending.size < MAX_LOADS && this.#queue.length > 0) {
+      const c = this.#queue.shift()!;
+      if (!this.#pending.has(c) && !this.#fresh(c)) void this.#load(c);
+    }
   }
 
   #load(c: number): Promise<void> {
@@ -232,6 +274,7 @@ class LibraryState {
       .catch((err) => console.error('list_books', err))
       .finally(() => {
         if (this.#pending.get(c) === promise) this.#pending.delete(c);
+        this.#pump();
       });
     this.#pending.set(c, promise);
     return promise;
@@ -251,7 +294,8 @@ class LibraryState {
   }
 
   async #idAt(index: number): Promise<number | undefined> {
-    const row = this.rowAt(index);
+    const c = Math.floor(index / CHUNK);
+    const row = this.#fresh(c)?.rows[index - c * CHUNK];
     if (row) return row.id;
     const [id] = await api.bookIds(this.sort, this.appliedQuery, index, 1);
     return id;
