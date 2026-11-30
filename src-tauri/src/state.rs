@@ -1,0 +1,210 @@
+//! Общее состояние приложения: открытая библиотека, настройки, импорт.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::config::{self, Settings};
+use crate::error::{Error, Result};
+use crate::import::{self, Observer, Progress, Summary};
+use crate::library::Library;
+
+pub const EVENT_IMPORT_PROGRESS: &str = "import-progress";
+pub const EVENT_IMPORT_FINISHED: &str = "import-finished";
+pub const EVENT_LIBRARY_CHANGED: &str = "library-changed";
+
+/// Переопределение папки библиотеки (для замеров и тестов); в настройки не сохраняется.
+const LIBRARY_DIR_ENV: &str = "BURMA_LIBRARY_DIR";
+const DEFAULT_LIBRARY_NAME: &str = "Библиотека BurmaReader";
+
+enum Slot {
+    Opening,
+    Ready(Arc<Library>),
+    Failed { path: PathBuf, error: Arc<Error> },
+}
+
+pub struct AppState {
+    settings_path: PathBuf,
+    cache_root: PathBuf,
+    default_library: PathBuf,
+    slot: Mutex<Slot>,
+    opened: Condvar,
+    pub import: ImportManager,
+}
+
+impl AppState {
+    pub fn new(app: &AppHandle) -> Result<Self> {
+        let path = app.path();
+        let to_err = |e: tauri::Error| Error::Other(e.to_string());
+        let settings_path = path.app_config_dir().map_err(to_err)?.join("settings.json");
+        let cache_root = path.app_cache_dir().map_err(to_err)?;
+        let documents = path
+            .document_dir()
+            .or_else(|_| path.home_dir())
+            .map_err(to_err)?;
+        Ok(Self {
+            settings_path,
+            cache_root,
+            default_library: documents.join(DEFAULT_LIBRARY_NAME),
+            slot: Mutex::new(Slot::Opening),
+            opened: Condvar::new(),
+            import: ImportManager::default(),
+        })
+    }
+
+    /// Путь библиотеки при запуске: переменная окружения, настройки или папка по умолчанию.
+    fn startup_path(&self) -> PathBuf {
+        if let Some(dir) = std::env::var_os(LIBRARY_DIR_ENV) {
+            return PathBuf::from(dir);
+        }
+        config::load(&self.settings_path)
+            .library_path
+            .unwrap_or_else(|| self.default_library.clone())
+    }
+
+    /// Открывает библиотеку при запуске (вызывается из фонового потока).
+    pub fn open_startup_library(&self) {
+        let path = self.startup_path();
+        let slot = match Library::open(&path, &self.cache_root) {
+            Ok(lib) => Slot::Ready(Arc::new(lib)),
+            Err(error) => Slot::Failed {
+                path,
+                error: Arc::new(error),
+            },
+        };
+        *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = slot;
+        self.opened.notify_all();
+    }
+
+    /// Открытая библиотека; при запуске ждёт, пока фоновый поток её откроет.
+    pub fn library(&self) -> Result<Arc<Library>> {
+        let guard = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let guard = self
+            .opened
+            .wait_while(guard, |slot| matches!(slot, Slot::Opening))
+            .unwrap_or_else(PoisonError::into_inner);
+        match &*guard {
+            Slot::Ready(lib) => Ok(lib.clone()),
+            Slot::Failed { error, .. } => Err(Error::LibraryUnavailable(error.to_string())),
+            Slot::Opening => unreachable!("wait_while"),
+        }
+    }
+
+    /// Путь библиотеки и ошибка открытия, если была.
+    pub fn library_status(&self) -> (PathBuf, Option<(&'static str, String)>) {
+        let _ = self.library();
+        match &*self.slot.lock().unwrap_or_else(PoisonError::into_inner) {
+            Slot::Ready(lib) => (lib.root().to_path_buf(), None),
+            Slot::Failed { path, error } => (path.clone(), Some((error.code(), error.to_string()))),
+            Slot::Opening => (PathBuf::new(), None),
+        }
+    }
+
+    /// Открывает другую библиотеку и запоминает её в настройках.
+    pub fn switch_library(&self, path: &Path) -> Result<Arc<Library>> {
+        if self.import.is_running() {
+            return Err(Error::ImportRunning);
+        }
+        let lib = Arc::new(Library::open(path, &self.cache_root)?);
+        let mut settings: Settings = config::load(&self.settings_path);
+        settings.library_path = Some(path.to_path_buf());
+        config::save(&self.settings_path, &settings)?;
+        *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Slot::Ready(lib.clone());
+        Ok(lib)
+    }
+}
+
+#[derive(Default)]
+pub struct ImportManager {
+    current: Mutex<Option<(u64, Arc<AtomicBool>)>>,
+    next_job: AtomicU64,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProgressEvent<'a> {
+    job: u64,
+    #[serde(flatten)]
+    progress: &'a Progress,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FinishedEvent {
+    pub job: u64,
+    #[serde(flatten)]
+    pub summary: Summary,
+}
+
+struct EventObserver {
+    app: AppHandle,
+    job: u64,
+}
+
+impl Observer for EventObserver {
+    fn progress(&mut self, progress: &Progress) {
+        let _ = self.app.emit(
+            EVENT_IMPORT_PROGRESS,
+            ProgressEvent {
+                job: self.job,
+                progress,
+            },
+        );
+    }
+
+    fn library_changed(&mut self) {
+        let _ = self.app.emit(EVENT_LIBRARY_CHANGED, ());
+    }
+}
+
+impl ImportManager {
+    pub fn is_running(&self) -> bool {
+        self.current
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// Запускает импорт в отдельном потоке и сразу возвращает номер задания.
+    pub fn start(&self, app: AppHandle, lib: Arc<Library>, paths: Vec<PathBuf>) -> Result<u64> {
+        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        if current.is_some() {
+            return Err(Error::ImportRunning);
+        }
+        let job = self.next_job.fetch_add(1, Ordering::Relaxed) + 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        *current = Some((job, cancel.clone()));
+        drop(current);
+
+        let spawned = std::thread::Builder::new()
+            .name("import".into())
+            .spawn(move || {
+                let mut observer = EventObserver {
+                    app: app.clone(),
+                    job,
+                };
+                let summary = import::run(&lib, &paths, &cancel, &mut observer);
+                let state = app.state::<AppState>();
+                *state
+                    .import
+                    .current
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = None;
+                crate::window::on_import_finished(&summary);
+                let _ = app.emit(EVENT_IMPORT_FINISHED, FinishedEvent { job, summary });
+            });
+        if let Err(e) = spawned {
+            *self.current.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            return Err(e.into());
+        }
+        Ok(job)
+    }
+
+    pub fn cancel(&self) {
+        if let Some((_, cancel)) = &*self.current.lock().unwrap_or_else(PoisonError::into_inner) {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+}

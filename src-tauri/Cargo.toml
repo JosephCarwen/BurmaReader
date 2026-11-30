@@ -19,8 +19,40 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+thiserror = "2"
+rusqlite = { version = "0.43", features = ["bundled"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = "0.42"
+encoding_rs = "0.8"
+base64 = "0.23"
+lopdf = { version = "0.47", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+fast_image_resize = "6"
+webp = { version = "0.3", default-features = false }
+rayon = "1.12"
+crossbeam-channel = "0.5"
+uuid = { version = "1", features = ["v4"] }
+trash = "5"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Data_Pdf",
+  "Foundation",
+  "Storage",
+  "Storage_Streams",
+  "Win32_System_Threading",
+  "Win32_System_WinRT",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+
+# Разбор книг и картинок в debug без оптимизаций слишком медленный даже для тестов.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 codegen-units = 1

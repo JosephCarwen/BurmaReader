@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+ <description>
+  <title-info>
+   <genre>sf_social</genre>
+   <author><first-name>Аркадий</first-name><last-name>Стругацкий</last-name></author>
+   <book-title>Трудно быть богом</book-title>
+   <lang>ru</lang>
+  </title-info>
+ </description>
+ <body><section><p>Ёлки-палки.</p></section></body>
+</FictionBook>

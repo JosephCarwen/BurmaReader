@@ -1,0 +1,34 @@
+//! Настройки ядра в папке конфигурации программы (%APPDATA%\\com.burmareader.desktop).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::Result;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub library_path: Option<PathBuf>,
+}
+
+/// Читает настройки; повреждённый или отсутствующий файл — настройки по умолчанию.
+pub fn load(path: &Path) -> Settings {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Сохраняет атомарно: пишет во временный файл и переименовывает.
+pub fn save(path: &Path, settings: &Settings) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let json = serde_json::to_vec_pretty(settings)
+        .map_err(|e| crate::error::Error::Other(e.to_string()))?;
+    std::fs::write(&tmp, json)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}

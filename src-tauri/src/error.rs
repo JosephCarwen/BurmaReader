@@ -1,0 +1,68 @@
+//! Ошибки ядра.
+//!
+//! Во фронтенд ошибка уходит как `{ code, detail }`: текст для пользователя берётся
+//! по `code` из src/lib/i18n, `detail` — технические подробности.
+
+use serde::ser::{Serialize, SerializeStruct, Serializer};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("database: {0}")]
+    Db(#[from] rusqlite::Error),
+    #[error("i/o: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("zip: {0}")]
+    Zip(#[from] zip::result::ZipError),
+    #[error("xml: {0}")]
+    Xml(#[from] quick_xml::Error),
+    #[error("pdf: {0}")]
+    Pdf(#[from] lopdf::Error),
+    #[error("image: {0}")]
+    Image(#[from] image::ImageError),
+    #[error("invalid book: {0}")]
+    InvalidBook(String),
+    #[error("unsupported format")]
+    UnsupportedFormat,
+    #[error("the folder contains a Calibre library")]
+    CalibreLibrary,
+    #[error("the library was created by a newer version of BurmaReader")]
+    LibraryTooNew,
+    #[error("library is not available: {0}")]
+    LibraryUnavailable(String),
+    #[error("an import is already running")]
+    ImportRunning,
+    #[error("not found")]
+    NotFound,
+    #[error("{0}")]
+    Other(String),
+}
+
+impl Error {
+    /// Код ошибки для фронтенда (ключ в t.errors).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Db(_) => "db",
+            Self::Io(_) => "io",
+            Self::Zip(_) | Self::Xml(_) | Self::Pdf(_) | Self::InvalidBook(_) => "invalid_book",
+            Self::Image(_) => "invalid_image",
+            Self::UnsupportedFormat => "unsupported_format",
+            Self::CalibreLibrary => "calibre_library",
+            Self::LibraryTooNew => "library_too_new",
+            Self::LibraryUnavailable(_) => "library_unavailable",
+            Self::ImportRunning => "import_running",
+            Self::NotFound => "not_found",
+            Self::Other(_) => "other",
+        }
+    }
+}
+
+impl Serialize for Error {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let mut s = serializer.serialize_struct("Error", 2)?;
+        s.serialize_field("code", self.code())?;
+        s.serialize_field("detail", &self.to_string())?;
+        s.end()
+    }
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
