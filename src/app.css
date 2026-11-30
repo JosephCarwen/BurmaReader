@@ -1,0 +1,195 @@
+:root {
+  --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-cover: Georgia, 'Times New Roman', serif;
+  --radius: 6px;
+  --row-height: 26px;
+
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Цвет --bg продублирован в src-tauri/src/lib.rs (UiTheme::background). */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f3f3f3;
+  --panel: #f9f9fa;
+  --surface: #ffffff;
+  --surface-alt: #f6f7f9;
+  --header-bg: #eff0f2;
+  --border: #dcdee2;
+  --border-strong: #c5c8ce;
+  --text: #1d1f23;
+  --text-muted: #6a6f78;
+  --accent: #2f6fd6;
+  --accent-hover: #255ec0;
+  --accent-text: #ffffff;
+  --hover: rgb(0 0 0 / 0.05);
+  --pressed: rgb(0 0 0 / 0.09);
+  --selected: #cfe0fb;
+  --selected-text: #0c1a33;
+  --chip-bg: #e7ecf5;
+  --star: #d99a00;
+  --shadow: 0 8px 28px rgb(0 0 0 / 0.18);
+  --icon-add: #2e9d4f;
+  --icon-edit: #2f6fd6;
+  --icon-read: #7c4dcc;
+  --icon-remove: #d14343;
+  --icon-settings: #5f6670;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #1f2023;
+  --panel: #25272b;
+  --surface: #1b1c1f;
+  --surface-alt: #212226;
+  --header-bg: #282a2f;
+  --border: #35373d;
+  --border-strong: #474a52;
+  --text: #e4e6ea;
+  --text-muted: #9a9fa8;
+  --accent: #5b9bff;
+  --accent-hover: #78adff;
+  --accent-text: #0b1220;
+  --hover: rgb(255 255 255 / 0.06);
+  --pressed: rgb(255 255 255 / 0.1);
+  --selected: #2c4a7a;
+  --selected-text: #f2f6ff;
+  --chip-bg: #2f3542;
+  --star: #f0b429;
+  --shadow: 0 8px 28px rgb(0 0 0 / 0.5);
+  --icon-add: #4cc472;
+  --icon-edit: #6aa5ff;
+  --icon-read: #b18cff;
+  --icon-remove: #ff6b6b;
+  --icon-settings: #a3a8b0;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  user-select: none;
+  cursor: default;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+}
+
+ul {
+  list-style: none;
+}
+
+/* Плоская кнопка с иконкой: панели, строка состояния. */
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.icon-button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.icon-button:active {
+  background: var(--pressed);
+}
+
+.icon-button[aria-pressed='true'] {
+  background: var(--pressed);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.button:disabled {
+  opacity: 0.5;
+}
+
+.button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.panel-title {
+  padding: 8px 10px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.muted {
+  color: var(--text-muted);
+}

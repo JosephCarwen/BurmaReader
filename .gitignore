@@ -1,0 +1,18 @@
+# Node
+node_modules/
+dist/
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Замеры и временные файлы
+bench-results/
+*.log
+
+# Редакторы и ОС
+.vscode/*
+!.vscode/extensions.json
+.idea/
+Thumbs.db
+.DS_Store
