@@ -53,8 +53,9 @@ fn imports_folder_dedups_and_deletes() {
 
     // Строки таблицы в порядке названия.
     let rows = lib
-        .read(|c| queries::list_books(c, Sort::default(), 0, 100))
-        .unwrap();
+        .read(|c| queries::list_books(c, Sort::default(), "", 0, 100, None, false))
+        .unwrap()
+        .rows;
     let titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
     assert_eq!(
         titles.first(),
@@ -159,8 +160,9 @@ fn merges_new_format_into_existing_book() {
         "{summary:?}"
     );
     let rows = lib
-        .read(|c| queries::list_books(c, Sort::default(), 0, 10))
-        .unwrap();
+        .read(|c| queries::list_books(c, Sort::default(), "", 0, 10, None, false))
+        .unwrap()
+        .rows;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].formats, "FB2, FBZ");
 }

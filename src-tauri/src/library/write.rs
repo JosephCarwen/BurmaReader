@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{Library, paths, sort};
+use super::{Library, derived, paths, sort};
 use crate::covers::PreparedCover;
 use crate::error::Result;
 use crate::formats::{Author, BookMeta, Format};
@@ -163,6 +163,7 @@ pub fn add_book(conn: &Connection, lib: &Library, book: &NewBook<'_>, now: i64) 
     if let Some(cover) = book.cover {
         store_cover(conn, lib, &mut cleanup, id, &dir, cover)?;
     }
+    derived::refresh(conn, id)?;
     cleanup.armed = false;
     Ok(Outcome::Added(id))
 }
@@ -202,6 +203,7 @@ fn merge(
         "UPDATE books SET modified_at = ?1 WHERE id = ?2",
         params![now, id],
     )?;
+    derived::refresh(conn, id)?;
     cleanup.armed = false;
     Ok(Outcome::Merged(id))
 }
@@ -253,7 +255,7 @@ fn store_cover(
 }
 
 /// Имя файла, которого ещё нет в папке («Название (2).epub»).
-fn unique_name(dir: &Path, name: &str) -> String {
+pub(crate) fn unique_name(dir: &Path, name: &str) -> String {
     if !dir.join(name).exists() {
         return name.to_string();
     }
@@ -270,7 +272,7 @@ fn unique_name(dir: &Path, name: &str) -> String {
         .unwrap_or_else(|| name.to_string())
 }
 
-fn author_sort_key(author: &Author) -> String {
+pub(crate) fn author_sort_key(author: &Author) -> String {
     sort::fold(
         &author
             .sort
@@ -279,22 +281,29 @@ fn author_sort_key(author: &Author) -> String {
     )
 }
 
-fn upsert_author(conn: &Connection, author: &Author) -> Result<i64> {
+pub(crate) fn upsert_author(conn: &Connection, author: &Author) -> Result<i64> {
     Ok(conn
         .prepare_cached(
-            "INSERT INTO authors (name, sort) VALUES (?1, ?2)
+            "INSERT INTO authors (name, sort, key) VALUES (?1, ?2, ?3)
              ON CONFLICT(name) DO UPDATE SET name = excluded.name RETURNING id",
         )?
-        .query_row(params![author.name, author_sort_key(author)], |r| r.get(0))?)
+        .query_row(
+            params![
+                author.name,
+                author_sort_key(author),
+                sort::fold(&author.name)
+            ],
+            |r| r.get(0),
+        )?)
 }
 
 #[derive(Clone, Copy)]
-enum Named {
+pub(crate) enum Named {
     Series,
     Tag,
 }
 
-fn upsert_named(conn: &Connection, kind: Named, name: &str) -> Result<i64> {
+pub(crate) fn upsert_named(conn: &Connection, kind: Named, name: &str) -> Result<i64> {
     let sql = match kind {
         Named::Series => {
             "INSERT INTO series (name, sort) VALUES (?1, ?2) ON CONFLICT(sort) DO UPDATE SET sort = excluded.sort RETURNING id"
@@ -321,6 +330,7 @@ pub fn delete_books(conn: &mut Connection, lib: &Library, ids: &[i64]) -> Result
                 .optional()?
             {
                 dirs.push(lib.book_dir(&path));
+                derived::forget(&tx, id)?;
                 delete.execute([id])?;
             }
         }

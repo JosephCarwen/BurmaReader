@@ -1,8 +1,10 @@
 //! Библиотека: папка с книгами и база burmareader.db в ней.
 
+pub mod derived;
 pub mod paths;
 pub mod queries;
 pub mod schema;
+pub mod search;
 pub mod sort;
 pub mod write;
 
@@ -11,6 +13,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
+use rusqlite::functions::FunctionFlags;
 
 use crate::error::{Error, Result};
 
@@ -81,8 +84,21 @@ impl Library {
     }
 }
 
+/// SQL-функции BurmaReader. Регистрируются на каждом соединении (нужны миграциям).
+pub fn register_functions(conn: &Connection) -> Result<()> {
+    // burma_fold(text): нижний регистр и «ё» → «е», как sort::fold.
+    conn.create_scalar_function(
+        "burma_fold",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| Ok(ctx.get::<Option<String>>(0)?.map(|s| sort::fold(&s))),
+    )?;
+    Ok(())
+}
+
 fn connect(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;
+    register_functions(&conn)?;
     conn.busy_timeout(Duration::from_secs(10))?;
     let _: String = conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;

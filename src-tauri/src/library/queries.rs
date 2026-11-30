@@ -1,8 +1,12 @@
 //! Чтение из базы для интерфейса.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::HashMap;
+
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use serde::{Deserialize, Serialize};
 
+use super::search::{self, Filter};
 use crate::error::{Error, Result};
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -10,7 +14,36 @@ use crate::error::{Error, Result};
 pub enum SortColumn {
     #[default]
     Title,
+    Authors,
+    Series,
+    Rating,
+    Tags,
+    Formats,
+    Size,
     Added,
+    Publisher,
+    Published,
+    Language,
+}
+
+impl SortColumn {
+    /// Выражения ключа сортировки (у каждого есть индекс) и можно ли листать keyset-курсором:
+    /// для столбцов с NULL сравнение кортежей не работает, там остаётся OFFSET.
+    fn keys(self) -> (&'static [&'static str], bool) {
+        match self {
+            Self::Title => (&["b.sort_title"], true),
+            Self::Authors => (&["b.author_sort", "b.sort_title"], true),
+            Self::Series => (&["b.series_sort"], true),
+            Self::Rating => (&["b.rating"], true),
+            Self::Tags => (&["b.tags_sort"], true),
+            Self::Formats => (&["b.formats_sort"], true),
+            Self::Size => (&["b.size"], true),
+            Self::Added => (&["b.added_at"], true),
+            Self::Publisher => (&["b.publisher"], false),
+            Self::Published => (&["b.published"], false),
+            Self::Language => (&["b.language"], false),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
@@ -20,16 +53,12 @@ pub struct Sort {
     pub descending: bool,
 }
 
-impl Sort {
-    /// ORDER BY по индексу; id в конце делает порядок однозначным.
-    fn order_by(self) -> &'static str {
-        match (self.column, self.descending) {
-            (SortColumn::Title, false) => "b.sort_title ASC, b.id ASC",
-            (SortColumn::Title, true) => "b.sort_title DESC, b.id DESC",
-            (SortColumn::Added, false) => "b.added_at ASC, b.id ASC",
-            (SortColumn::Added, true) => "b.added_at DESC, b.id DESC",
-        }
-    }
+/// Позиция после последней строки страницы: следующая страница начинается сразу за ней
+/// (keyset-пагинация, без OFFSET). Действительна, пока не изменились данные, сортировка и поиск.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Cursor {
+    keys: Vec<serde_json::Value>,
+    id: i64,
 }
 
 /// Строка таблицы книг.
@@ -46,15 +75,145 @@ pub struct BookRow {
     pub formats: String,
     pub size: i64,
     pub added_at: i64,
+    pub publisher: Option<String>,
+    pub published: Option<String>,
+    pub language: Option<String>,
     /// Версия обложки или null, если обложки нет.
     pub cover: Option<i64>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookPage {
+    pub rows: Vec<BookRow>,
+    /// Курсор для следующей страницы (если сортировка его поддерживает).
+    pub next: Option<Cursor>,
+    /// Сколько книг подходит под поиск (если просили).
+    pub total: Option<i64>,
+}
+
+/// Число книг в библиотеке.
 pub fn count_books(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("SELECT count(*) FROM books", [], |r| r.get(0))?)
 }
 
-pub fn list_books(conn: &Connection, sort: Sort, offset: u32, limit: u32) -> Result<Vec<BookRow>> {
+/// Число книг, подходящих под строку поиска.
+pub fn count_matching(conn: &Connection, query: &str) -> Result<i64> {
+    count(conn, &search::filter(query))
+}
+
+fn count(conn: &Connection, filter: &Filter) -> Result<i64> {
+    let sql = format!("SELECT count(*) FROM books b{}", filter.where_clause());
+    Ok(conn
+        .prepare_cached(&sql)?
+        .query_row(params_from_iter(&filter.params), |r| r.get(0))?)
+}
+
+/// Страница книг: строки по поиску и сортировке, начиная с `offset` или сразу после `after`.
+pub fn list_books(
+    conn: &Connection,
+    sort: Sort,
+    query: &str,
+    offset: u32,
+    limit: u32,
+    after: Option<&Cursor>,
+    with_total: bool,
+) -> Result<BookPage> {
+    let filter = search::filter(query);
+    let (ids, next) = page_ids(conn, sort, &filter, offset, limit, after)?;
+    let rows = rows_by_ids(conn, &ids)?;
+    let total = if with_total {
+        Some(count(conn, &filter)?)
+    } else {
+        None
+    };
+    Ok(BookPage { rows, next, total })
+}
+
+/// id книг диапазона строк (для выделения с Shift и «выделить всё»).
+pub fn book_ids(
+    conn: &Connection,
+    sort: Sort,
+    query: &str,
+    offset: u32,
+    limit: u32,
+) -> Result<Vec<i64>> {
+    Ok(page_ids(conn, sort, &search::filter(query), offset, limit, None)?.0)
+}
+
+/// Первый шаг выдачи: только id и ключи сортировки (по индексу, без тяжёлых подзапросов).
+fn page_ids(
+    conn: &Connection,
+    sort: Sort,
+    filter: &Filter,
+    offset: u32,
+    limit: u32,
+    after: Option<&Cursor>,
+) -> Result<(Vec<i64>, Option<Cursor>)> {
+    let (keys, keyset) = sort.column.keys();
+    let dir = if sort.descending { "DESC" } else { "ASC" };
+    let order: Vec<String> = keys
+        .iter()
+        .chain(&["b.id"])
+        .map(|k| format!("{k} {dir}"))
+        .collect();
+
+    let mut filter = filter.clone();
+    let cursor = after.filter(|c| keyset && c.keys.len() == keys.len());
+    if let Some(cursor) = cursor {
+        let columns = keys
+            .iter()
+            .chain(&["b.id"])
+            .copied()
+            .collect::<Vec<_>>()
+            .join(", ");
+        let placeholders = vec!["?"; keys.len() + 1].join(", ");
+        let cmp = if sort.descending { "<" } else { ">" };
+        filter
+            .conditions
+            .push(format!("({columns}) {cmp} ({placeholders})"));
+        filter.params.extend(cursor.keys.iter().map(json_to_sql));
+        filter.params.push(Value::Integer(cursor.id));
+    }
+    let sql = format!(
+        "SELECT b.id, {} FROM books b{} ORDER BY {} LIMIT ? OFFSET ?",
+        keys.join(", "),
+        filter.where_clause(),
+        order.join(", ")
+    );
+    let mut params = filter.params;
+    params.push(Value::Integer(i64::from(limit)));
+    params.push(Value::Integer(if cursor.is_some() {
+        0
+    } else {
+        i64::from(offset)
+    }));
+
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let mut rows = stmt.query(params_from_iter(&params))?;
+    let mut ids = Vec::with_capacity(limit as usize);
+    let mut last_keys = Vec::new();
+    while let Some(row) = rows.next()? {
+        ids.push(row.get::<_, i64>(0)?);
+        last_keys = (1..=keys.len())
+            .map(|i| row.get::<_, Value>(i))
+            .collect::<rusqlite::Result<_>>()?;
+    }
+    let next = match ids.last() {
+        Some(&id) if keyset && ids.len() == limit as usize => Some(Cursor {
+            keys: last_keys.iter().map(sql_to_json).collect(),
+            id,
+        }),
+        _ => None,
+    };
+    Ok((ids, next))
+}
+
+/// Второй шаг выдачи: полные строки для id страницы в том же порядке.
+fn rows_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<BookRow>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
     let sql = format!(
         "SELECT b.id, b.title,
             (SELECT group_concat(a.name, ' & ' ORDER BY ba.position)
@@ -63,42 +222,56 @@ pub fn list_books(conn: &Connection, sort: Sort, offset: u32, limit: u32) -> Res
             (SELECT group_concat(t.name, ', ' ORDER BY t.sort)
                FROM book_tags bt JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = b.id),
             (SELECT group_concat(f.format, ', ' ORDER BY f.format) FROM formats f WHERE f.book_id = b.id),
-            (SELECT max(f.size) FROM formats f WHERE f.book_id = b.id),
-            b.added_at, c.version
+            b.size, b.added_at, b.publisher, b.published, b.language, c.version
          FROM books b
          LEFT JOIN series s ON s.id = b.series_id
          LEFT JOIN covers c ON c.book_id = b.id
-         ORDER BY {} LIMIT ?1 OFFSET ?2",
-        sort.order_by()
+         WHERE b.id IN ({})",
+        vec!["?"; ids.len()].join(",")
     );
     let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt.query_map(params![limit, offset], |r| {
-        Ok(BookRow {
-            id: r.get(0)?,
-            title: r.get(1)?,
-            authors: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-            series: r.get(3)?,
-            series_index: r.get(4)?,
-            rating: r.get(5)?,
-            tags: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
-            formats: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
-            size: r.get::<_, Option<i64>>(8)?.unwrap_or(0),
-            added_at: r.get(9)?,
-            cover: r.get(10)?,
-        })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut by_id: HashMap<i64, BookRow> = stmt
+        .query_map(params_from_iter(ids), |r| {
+            Ok(BookRow {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                authors: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                series: r.get(3)?,
+                series_index: r.get(4)?,
+                rating: r.get(5)?,
+                tags: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                formats: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+                size: r.get(8)?,
+                added_at: r.get(9)?,
+                publisher: r.get(10)?,
+                published: r.get(11)?,
+                language: r.get(12)?,
+                cover: r.get(13)?,
+            })
+        })?
+        .map(|row| row.map(|r| (r.id, r)))
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
 }
 
-/// id книг диапазона строк (для выделения с Shift и «выделить всё»).
-pub fn book_ids(conn: &Connection, sort: Sort, offset: u32, limit: u32) -> Result<Vec<i64>> {
-    let sql = format!(
-        "SELECT b.id FROM books b ORDER BY {} LIMIT ?1 OFFSET ?2",
-        sort.order_by()
-    );
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let ids = stmt.query_map(params![limit, offset], |r| r.get(0))?;
-    Ok(ids.collect::<rusqlite::Result<_>>()?)
+fn sql_to_json(value: &Value) -> serde_json::Value {
+    match value {
+        Value::Integer(i) => (*i).into(),
+        Value::Real(f) => serde_json::Number::from_f64(*f)
+            .map_or(serde_json::Value::Null, serde_json::Value::Number),
+        Value::Text(s) => s.clone().into(),
+        Value::Null | Value::Blob(_) => serde_json::Value::Null,
+    }
+}
+
+fn json_to_sql(value: &serde_json::Value) -> Value {
+    match value {
+        serde_json::Value::Number(n) => n
+            .as_i64()
+            .map_or_else(|| Value::Real(n.as_f64().unwrap_or(0.0)), Value::Integer),
+        serde_json::Value::String(s) => Value::Text(s.clone()),
+        _ => Value::Null,
+    }
 }
 
 #[derive(Debug, Serialize)]

@@ -93,8 +93,8 @@ class LibraryState {
     const generation = this.#generation;
     this.#lastChunk = c;
     const promise = api
-      .listBooks(this.sort, c * CHUNK, CHUNK)
-      .then((rows) => {
+      .listBooks(this.sort, '', c * CHUNK, CHUNK)
+      .then(({ rows }) => {
         if (generation !== this.#generation) return;
         this.#chunks.set(c, { generation, rows });
         this.#evict();
@@ -124,7 +124,7 @@ class LibraryState {
   async #idAt(index: number): Promise<number | undefined> {
     const row = this.rowAt(index);
     if (row) return row.id;
-    const [id] = await api.bookIds(this.sort, index, 1);
+    const [id] = await api.bookIds(this.sort, '', index, 1);
     return id;
   }
 
@@ -155,7 +155,7 @@ class LibraryState {
   async selectRange(index: number, additive: boolean): Promise<void> {
     const anchor = this.anchorIndex ?? index;
     const [from, to] = anchor <= index ? [anchor, index] : [index, anchor];
-    const ids = await api.bookIds(this.sort, from, to - from + 1);
+    const ids = await api.bookIds(this.sort, '', from, to - from + 1);
     if (!additive) this.selected.clear();
     for (const id of ids) this.selected.add(id);
     this.anchorIndex = anchor;
@@ -171,7 +171,7 @@ class LibraryState {
   }
 
   async selectAll(): Promise<void> {
-    const ids = await api.bookIds(this.sort, 0, this.total);
+    const ids = await api.bookIds(this.sort, '', 0, this.total);
     for (const id of ids) this.selected.add(id);
   }
 

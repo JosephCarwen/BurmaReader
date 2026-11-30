@@ -7,7 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::error::{Error, Result};
-use crate::library::queries::{self, BookDetails, BookRow, FilterCategory, Sort};
+use crate::library::queries::{self, BookDetails, BookPage, Cursor, FilterCategory, Sort};
 use crate::library::write;
 use crate::state::{AppState, EVENT_LIBRARY_CHANGED};
 
@@ -50,24 +50,36 @@ pub async fn library_info(state: State<'_, AppState>) -> Result<LibraryInfo> {
 pub async fn list_books(
     state: State<'_, AppState>,
     sort: Sort,
+    query: String,
     offset: u32,
     limit: u32,
-) -> Result<Vec<BookRow>> {
-    state
-        .library()?
-        .read(|c| queries::list_books(c, sort, offset, limit.min(MAX_PAGE)))
+    after: Option<Cursor>,
+    with_total: bool,
+) -> Result<BookPage> {
+    state.library()?.read(|c| {
+        queries::list_books(
+            c,
+            sort,
+            &query,
+            offset,
+            limit.min(MAX_PAGE),
+            after.as_ref(),
+            with_total,
+        )
+    })
 }
 
 #[tauri::command]
 pub async fn book_ids(
     state: State<'_, AppState>,
     sort: Sort,
+    query: String,
     offset: u32,
     limit: u32,
 ) -> Result<Vec<i64>> {
     state
         .library()?
-        .read(|c| queries::book_ids(c, sort, offset, limit))
+        .read(|c| queries::book_ids(c, sort, &query, offset, limit))
 }
 
 #[tauri::command]

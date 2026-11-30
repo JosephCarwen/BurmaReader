@@ -18,8 +18,23 @@ export interface BookRow {
   formats: string;
   size: number;
   addedAt: number;
+  publisher: string | null;
+  published: string | null;
+  language: string | null;
   /** Версия обложки или null. */
   cover: number | null;
+}
+
+/** Позиция для keyset-пагинации (непрозрачна для интерфейса). */
+export interface Cursor {
+  keys: unknown[];
+  id: number;
+}
+
+export interface BookPage {
+  rows: BookRow[];
+  next: Cursor | null;
+  total: number | null;
 }
 
 export interface FormatInfo {
@@ -60,8 +75,21 @@ export interface LibraryInfo {
   error: ApiError | null;
 }
 
+export type SortColumnApi =
+  | 'title'
+  | 'authors'
+  | 'series'
+  | 'rating'
+  | 'tags'
+  | 'formats'
+  | 'size'
+  | 'added'
+  | 'publisher'
+  | 'published'
+  | 'language';
+
 export interface SortSpec {
-  column: 'title' | 'added';
+  column: SortColumnApi;
   descending: boolean;
 }
 
@@ -107,8 +135,16 @@ export interface UiStats {
 
 export const api = {
   libraryInfo: () => invoke<LibraryInfo>('library_info'),
-  listBooks: (sort: SortSpec, offset: number, limit: number) => invoke<BookRow[]>('list_books', { sort, offset, limit }),
-  bookIds: (sort: SortSpec, offset: number, limit: number) => invoke<number[]>('book_ids', { sort, offset, limit }),
+  listBooks: (
+    sort: SortSpec,
+    query: string,
+    offset: number,
+    limit: number,
+    after: Cursor | null = null,
+    withTotal = false,
+  ) => invoke<BookPage>('list_books', { sort, query, offset, limit, after, withTotal }),
+  bookIds: (sort: SortSpec, query: string, offset: number, limit: number) =>
+    invoke<number[]>('book_ids', { sort, query, offset, limit }),
   bookDetails: (id: number) => invoke<BookDetails>('book_details', { id }),
   filterTree: () => invoke<FilterCategoryData[]>('filter_tree'),
   importBooks: (paths: string[]) => invoke<number>('import_books', { paths }),

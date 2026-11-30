@@ -1,11 +1,24 @@
 //! Схема базы и миграции. Версия схемы хранится в PRAGMA user_version.
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use crate::error::{Error, Result};
 
-/// Миграции по порядку; индекс + 1 = версия схемы после применения. Существующие не менять.
-const MIGRATIONS: &[&str] = &[MIGRATION_1];
+type Migration = fn(&Transaction<'_>) -> Result<()>;
+
+/// Миграции по порядку; индекс + 1 = версия схемы после применения.
+/// Выпущенные миграции не менять: только добавлять новые.
+const MIGRATIONS: &[Migration] = &[migration_1, migration_2];
+
+fn migration_1(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(MIGRATION_1)?;
+    Ok(())
+}
+
+fn migration_2(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(MIGRATION_2)?;
+    Ok(())
+}
 
 const MIGRATION_1: &str = r"
 CREATE TABLE meta (
@@ -113,6 +126,59 @@ CREATE TABLE bookmarks (
 CREATE INDEX bookmarks_book ON bookmarks(book_id);
 ";
 
+/// Этап 3: поиск и сортировка по всем столбцам.
+/// - authors.key — имя в нижнем регистре с «ё» → «е» (поиск author:);
+/// - ключи сортировки в books, чтобы любая сортировка шла по индексу;
+///   пустые серия и теги — символ U+10FFFF, чтобы при сортировке по возрастанию уходить в конец;
+/// - books_fts — полнотекстовый индекс без копии текста (content=''), rowid = books.id.
+const MIGRATION_2: &str = r"
+ALTER TABLE authors ADD COLUMN key TEXT NOT NULL DEFAULT '';
+UPDATE authors SET key = burma_fold(name);
+CREATE INDEX authors_key ON authors(key);
+
+ALTER TABLE books ADD COLUMN series_sort TEXT NOT NULL DEFAULT '';
+ALTER TABLE books ADD COLUMN tags_sort TEXT NOT NULL DEFAULT '';
+ALTER TABLE books ADD COLUMN formats_sort TEXT NOT NULL DEFAULT '';
+ALTER TABLE books ADD COLUMN size INTEGER NOT NULL DEFAULT 0;
+UPDATE books SET
+    series_sort = coalesce(
+        (SELECT s.sort || char(1) || printf('%012.4f', coalesce(books.series_index, 0))
+           FROM series s WHERE s.id = books.series_id),
+        char(1114111)),
+    tags_sort = coalesce(
+        (SELECT group_concat(t.sort, ', ' ORDER BY t.sort)
+           FROM book_tags bt JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = books.id),
+        char(1114111)),
+    formats_sort = coalesce(
+        (SELECT group_concat(f.format, ', ' ORDER BY f.format) FROM formats f WHERE f.book_id = books.id), ''),
+    size = coalesce((SELECT max(f.size) FROM formats f WHERE f.book_id = books.id), 0);
+
+DROP INDEX books_author_sort;
+CREATE INDEX books_author_title ON books(author_sort, sort_title);
+CREATE INDEX books_series_sort ON books(series_sort);
+CREATE INDEX books_tags_sort ON books(tags_sort);
+CREATE INDEX books_formats_sort ON books(formats_sort);
+CREATE INDEX books_size ON books(size);
+CREATE INDEX books_published ON books(published);
+CREATE INDEX books_publisher ON books(publisher);
+CREATE INDEX books_language ON books(language);
+
+CREATE VIRTUAL TABLE books_fts USING fts5(
+    title, authors, series, tags, publisher, description,
+    content = '', contentless_delete = 1,
+    tokenize = 'unicode61 remove_diacritics 2',
+    prefix = '1 2 3'
+);
+INSERT INTO books_fts (rowid, title, authors, series, tags, publisher, description)
+SELECT b.id, b.title,
+    (SELECT group_concat(a.name, ' ') FROM book_authors ba JOIN authors a ON a.id = ba.author_id
+      WHERE ba.book_id = b.id),
+    (SELECT s.name FROM series s WHERE s.id = b.series_id),
+    (SELECT group_concat(t.name, ' ') FROM book_tags bt JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = b.id),
+    b.publisher, b.description
+FROM books b;
+";
+
 /// Приводит схему к последней версии.
 pub fn migrate(conn: &mut Connection) -> Result<()> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -120,9 +186,14 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
     if version > MIGRATIONS.len() {
         return Err(Error::LibraryTooNew);
     }
-    for (index, sql) in MIGRATIONS.iter().enumerate().skip(version) {
+    migrate_to(conn, version, MIGRATIONS.len())
+}
+
+/// Применяет миграции с версии `from` до `to` (в тестах — чтобы получить старую схему).
+fn migrate_to(conn: &mut Connection, from: usize, to: usize) -> Result<()> {
+    for (index, migration) in MIGRATIONS.iter().enumerate().take(to).skip(from) {
         let tx = conn.transaction()?;
-        tx.execute_batch(sql)?;
+        migration(&tx)?;
         tx.pragma_update(
             None,
             "user_version",
@@ -159,10 +230,17 @@ pub fn current_version() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::library::register_functions;
+
+    fn memory() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        register_functions(&conn).unwrap();
+        conn
+    }
 
     #[test]
     fn migrates_empty_database_and_is_idempotent() {
-        let mut conn = Connection::open_in_memory().unwrap();
+        let mut conn = memory();
         migrate(&mut conn).unwrap();
         migrate(&mut conn).unwrap();
         let version: i64 = conn
@@ -175,8 +253,62 @@ mod tests {
 
     #[test]
     fn refuses_newer_schema() {
-        let mut conn = Connection::open_in_memory().unwrap();
+        let mut conn = memory();
         conn.pragma_update(None, "user_version", 999).unwrap();
         assert!(matches!(migrate(&mut conn), Err(Error::LibraryTooNew)));
+    }
+
+    /// Библиотека, созданная на этапе 2 (схема 1), после миграции 2 ищется и сортируется.
+    #[test]
+    fn migration_2_backfills_existing_books() {
+        let mut conn = memory();
+        migrate_to(&mut conn, 0, 1).unwrap();
+        conn.execute_batch(
+            "INSERT INTO authors (id, name, sort) VALUES (1, 'Лев Толстой', 'толстой, лев');
+             INSERT INTO series (id, name, sort) VALUES (1, 'Эпопеи', 'эпопеи');
+             INSERT INTO tags (id, name, sort) VALUES (1, 'Роман', 'роман'), (2, 'Классика', 'классика');
+             INSERT INTO books (id, title, sort_title, author_sort, series_id, series_index, path, dedup_key,
+                                added_at, modified_at, description)
+                 VALUES (1, 'Война и мир', 'война и мир', 'толстой, лев', 1, 2.5, 'x', 'k', 0, 0, 'Про Наполеона'),
+                        (2, 'Без серии', 'без серии', 'толстой, лев', NULL, NULL, 'y', 'k2', 0, 0, NULL);
+             INSERT INTO book_authors VALUES (1, 1, 0), (2, 1, 0);
+             INSERT INTO book_tags VALUES (1, 1), (1, 2);
+             INSERT INTO formats (book_id, format, file_name, size) VALUES (1, 'EPUB', 'a.epub', 10), (1, 'FB2', 'a.fb2', 30);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+
+        let (series_sort, tags_sort, formats_sort, size): (String, String, String, i64) = conn
+            .query_row(
+                "SELECT series_sort, tags_sort, formats_sort, size FROM books WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(series_sort, "эпопеи\u{1}0000002.5000");
+        assert_eq!(tags_sort, "классика, роман");
+        assert_eq!(formats_sort, "EPUB, FB2");
+        assert_eq!(size, 30);
+        let empty: (String, String) = conn
+            .query_row(
+                "SELECT series_sort, tags_sort FROM books WHERE id = 2",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(empty, ("\u{10FFFF}".to_string(), "\u{10FFFF}".to_string()));
+
+        let key: String = conn
+            .query_row("SELECT key FROM authors WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(key, "лев толстой");
+        let found: Vec<i64> = conn
+            .prepare("SELECT rowid FROM books_fts WHERE books_fts MATCH ? ORDER BY rowid")
+            .unwrap()
+            .query_map(["наполеон*"], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(found, vec![1]);
     }
 }
