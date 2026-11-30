@@ -1,0 +1,325 @@
+//! Редактор метаданных: изменение книг, перенос файлов, обложки.
+
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+
+use burmareader_lib::error::Error;
+use burmareader_lib::import::{self, Observer, Progress};
+use burmareader_lib::library::edit::{self, BookChanges, BulkChanges};
+use burmareader_lib::library::queries::{self, BookDetails, Sort, SortColumn};
+use burmareader_lib::library::{Library, now};
+
+struct Quiet;
+
+impl Observer for Quiet {
+    fn progress(&mut self, _: &Progress) {}
+    fn library_changed(&mut self) {}
+}
+
+struct Fixture {
+    lib: Library,
+    _dirs: (tempfile::TempDir, tempfile::TempDir),
+}
+
+fn library() -> Fixture {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let lib = Library::open(root.path(), cache.path()).unwrap();
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures");
+    let summary = import::run(&lib, &[fixtures], &AtomicBool::new(false), &mut Quiet);
+    assert_eq!(summary.progress.added, 7, "{summary:?}");
+    Fixture {
+        lib,
+        _dirs: (root, cache),
+    }
+}
+
+impl Fixture {
+    fn ids(&self, query: &str) -> Vec<i64> {
+        self.lib
+            .read(|c| queries::book_ids(c, Sort::default(), query, 0, 100))
+            .unwrap()
+    }
+
+    fn one(&self, query: &str) -> i64 {
+        let ids = self.ids(query);
+        assert_eq!(ids.len(), 1, "query {query:?}");
+        ids[0]
+    }
+
+    fn details(&self, id: i64) -> BookDetails {
+        self.lib.read(|c| queries::book_details(c, id)).unwrap()
+    }
+
+    fn count(&self, query: &str) -> i64 {
+        self.lib
+            .read(|c| queries::count_matching(c, query))
+            .unwrap()
+    }
+
+    fn update(
+        &self,
+        id: i64,
+        changes: BookChanges,
+    ) -> burmareader_lib::error::Result<edit::EditResult> {
+        edit::update_book(
+            &mut self.lib.connect().unwrap(),
+            &self.lib,
+            id,
+            changes,
+            now(),
+        )
+    }
+}
+
+#[test]
+fn edits_book_and_moves_its_files() {
+    let f = library();
+    let id = f.one("title:капитанская");
+    let before = f.details(id);
+    let old_dir = f.lib.book_dir(&before.path);
+    assert!(old_dir.is_dir());
+
+    let result = f
+        .update(
+            id,
+            BookChanges {
+                title: Some("Капитанская дочка (повесть)".into()),
+                authors: Some(vec!["Александр Пушкин".into(), "Иван Петров".into()]),
+                tags: Some(vec!["Классика".into(), "Повесть".into()]),
+                series: Some(Some("Повести".into())),
+                series_index: Some(Some(2.0)),
+                rating: Some(5),
+                publisher: Some(Some("Азбука".into())),
+                language: Some(Some("ru".into())),
+                ..BookChanges::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(result.not_moved, 0);
+
+    let after = f.details(id);
+    assert_eq!(after.title, "Капитанская дочка (повесть)");
+    assert_eq!(after.authors, vec!["Александр Пушкин", "Иван Петров"]);
+    assert_eq!(after.tags, vec!["Классика", "Повесть"]);
+    assert_eq!(after.series.as_deref(), Some("Повести"));
+    assert_eq!(after.series_index, Some(2.0));
+    assert_eq!(after.rating, 5);
+    assert_eq!(after.publisher.as_deref(), Some("Азбука"));
+
+    // Папка и файлы — по новым названию и авторам, старая папка убрана.
+    assert_eq!(
+        after.path,
+        format!("Александр Пушкин & Иван Петров/Капитанская дочка (повесть) ({id})")
+    );
+    let new_dir = f.lib.book_dir(&after.path);
+    assert!(new_dir.is_dir());
+    assert!(!old_dir.exists());
+    for format in &after.formats {
+        assert!(
+            format
+                .file_name
+                .starts_with("Капитанская дочка (повесть) - Александр Пушкин & Иван Петров.")
+        );
+        assert!(
+            new_dir.join(&format.file_name).is_file(),
+            "{}",
+            format.file_name
+        );
+    }
+
+    // Поиск и сортировка видят новые данные.
+    assert_eq!(f.count("author:\"=Иван Петров\""), 1);
+    assert_eq!(f.count("tag:\"=Повесть\""), 1);
+    assert_eq!(f.count("series:повести"), 1);
+    assert_eq!(f.count("повесть"), 1);
+    let by_series = f
+        .lib
+        .read(|c| {
+            queries::book_ids(
+                c,
+                Sort {
+                    column: SortColumn::Series,
+                    descending: false,
+                },
+                "",
+                0,
+                1,
+            )
+        })
+        .unwrap();
+    assert!(!by_series.is_empty());
+
+    // Тот же запрос ещё раз — файлы на месте, ничего не переносится.
+    let again = f.update(
+        id,
+        BookChanges {
+            title: Some("Капитанская дочка (повесть)".into()),
+            ..BookChanges::default()
+        },
+    );
+    assert_eq!(again.unwrap().not_moved, 0);
+    assert!(new_dir.is_dir());
+}
+
+#[test]
+fn null_clears_and_orphans_are_removed() {
+    let f = library();
+    let id = f.one("series:ниич");
+    let before = f.details(id);
+    assert!(before.series.is_some());
+    f.update(
+        id,
+        BookChanges {
+            series: Some(None),
+            publisher: Some(None),
+            tags: Some(Vec::new()),
+            ..BookChanges::default()
+        },
+    )
+    .unwrap();
+    let after = f.details(id);
+    assert_eq!(after.series, None);
+    assert_eq!(after.series_index, None);
+    assert_eq!(after.publisher, None);
+    assert!(after.tags.is_empty());
+    // Серия была только у этой книги — её больше нет в дереве фильтров.
+    let tree = f.lib.read(queries::filter_tree).unwrap();
+    let series = tree.iter().find(|c| c.key == "series").unwrap();
+    assert!(
+        series
+            .items
+            .iter()
+            .all(|s| !s.name.to_lowercase().contains("ниич"))
+    );
+    assert_eq!(f.count("series:ниич"), 0);
+}
+
+#[test]
+fn rejects_invalid_values_without_changes() {
+    let f = library();
+    let id = f.one("title:капитанская");
+    let before = f.details(id);
+    for changes in [
+        BookChanges {
+            title: Some("   ".into()),
+            ..BookChanges::default()
+        },
+        BookChanges {
+            authors: Some(vec![String::new()]),
+            ..BookChanges::default()
+        },
+        BookChanges {
+            rating: Some(9),
+            ..BookChanges::default()
+        },
+    ] {
+        assert!(matches!(f.update(id, changes), Err(Error::InvalidInput(_))));
+    }
+    assert!(matches!(
+        f.update(999_999, BookChanges::default()),
+        Err(Error::NotFound)
+    ));
+    let after = f.details(id);
+    assert_eq!(after.title, before.title);
+    assert_eq!(after.authors, before.authors);
+}
+
+#[test]
+fn bulk_edit_numbers_series_and_changes_tags() {
+    let f = library();
+    let mut ids = f.ids("author:стругацк");
+    assert_eq!(ids.len(), 3);
+    ids.reverse();
+    edit::update_books(
+        &mut f.lib.connect().unwrap(),
+        &f.lib,
+        &ids,
+        BulkChanges {
+            series: Some(Some("Миры Стругацких".into())),
+            series_start: Some(1.0),
+            rating: Some(4),
+            add_tags: vec!["Советская фантастика".into()],
+            remove_tags: vec!["фантастика".into()],
+            ..BulkChanges::default()
+        },
+        now(),
+    )
+    .unwrap();
+    for (n, &id) in ids.iter().enumerate() {
+        let d = f.details(id);
+        assert_eq!(d.series.as_deref(), Some("Миры Стругацких"));
+        #[allow(clippy::cast_precision_loss)]
+        let expected = 1.0 + n as f64;
+        assert_eq!(d.series_index, Some(expected));
+        assert_eq!(d.rating, 4);
+        assert!(
+            d.tags.contains(&"Советская фантастика".to_string()),
+            "{:?}",
+            d.tags
+        );
+        assert!(
+            !d.tags.iter().any(|t| t.to_lowercase() == "фантастика"),
+            "{:?}",
+            d.tags
+        );
+    }
+    assert_eq!(f.count("author:стругацк rating:4"), 3);
+
+    // Смена авторов у нескольких книг переносит их папки.
+    edit::update_books(
+        &mut f.lib.connect().unwrap(),
+        &f.lib,
+        &ids,
+        BulkChanges {
+            authors: Some(vec!["Братья Стругацкие".into()]),
+            ..BulkChanges::default()
+        },
+        now(),
+    )
+    .unwrap();
+    for &id in &ids {
+        let d = f.details(id);
+        assert_eq!(d.authors, vec!["Братья Стругацкие"]);
+        assert!(d.path.starts_with("Братья Стругацкие/"));
+        assert!(f.lib.book_dir(&d.path).is_dir());
+    }
+    assert_eq!(f.count("author:\"=Борис Стругацкий\""), 0);
+}
+
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let image = image::RgbImage::from_pixel(width, height, image::Rgb([200, 80, 40]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+#[test]
+fn sets_and_removes_cover() {
+    let f = library();
+    let id = f.one("title:капитанская");
+    let conn = f.lib.connect().unwrap();
+    let v1 = edit::set_cover(&conn, &f.lib, id, png(60, 90), 1000).unwrap();
+    assert_eq!(v1, 1000.max(f.details(id).cover.unwrap()));
+    let dir = f.lib.book_dir(&f.details(id).path);
+    assert!(dir.join("cover.png").is_file());
+    assert!(f.lib.thumb_path(id).is_file());
+    // Та же «версия» ещё раз всё равно даёт новую версию — адрес миниатюры меняется.
+    let v2 = edit::set_cover(&conn, &f.lib, id, png(30, 45), 1000).unwrap();
+    assert!(v2 > v1);
+    assert!(matches!(
+        edit::set_cover(&conn, &f.lib, id, b"not an image".to_vec(), 2000),
+        Err(Error::Image(_) | Error::UnsupportedFormat)
+    ));
+    assert!(
+        dir.join("cover.png").is_file(),
+        "неудачная замена не трогает обложку"
+    );
+
+    edit::remove_cover(&conn, &f.lib, id).unwrap();
+    assert_eq!(f.details(id).cover, None);
+    assert!(!dir.join("cover.png").exists());
+    assert!(!f.lib.thumb_path(id).exists());
+}

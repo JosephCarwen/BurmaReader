@@ -1,6 +1,7 @@
 //! Библиотека: папка с книгами и база burmareader.db в ней.
 
 pub mod derived;
+pub mod edit;
 pub mod paths;
 pub mod queries;
 pub mod schema;
@@ -109,6 +110,13 @@ fn connect(path: &Path) -> Result<Connection> {
 }
 
 /// Текущее время, секунды Unix.
+/// Текущее время в миллисекундах Unix (версии обложек).
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
 pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

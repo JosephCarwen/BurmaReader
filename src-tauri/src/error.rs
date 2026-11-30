@@ -33,6 +33,8 @@ pub enum Error {
     ImportRunning,
     #[error("not found")]
     NotFound,
+    #[error("invalid value: {0}")]
+    InvalidInput(String),
     #[error("{0}")]
     Other(String),
 }
@@ -51,6 +53,7 @@ impl Error {
             Self::LibraryUnavailable(_) => "library_unavailable",
             Self::ImportRunning => "import_running",
             Self::NotFound => "not_found",
+            Self::InvalidInput(_) => "invalid_input",
             Self::Other(_) => "other",
         }
     }

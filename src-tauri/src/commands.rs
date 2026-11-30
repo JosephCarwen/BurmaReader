@@ -7,8 +7,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::error::{Error, Result};
+use crate::library::edit::{self, BookChanges, BulkChanges, EditResult};
 use crate::library::queries::{self, BookDetails, BookPage, Cursor, FilterCategory, Sort};
-use crate::library::write;
+use crate::library::{Library, now, now_ms, write};
 use crate::state::{AppState, EVENT_LIBRARY_CHANGED};
 
 const MAX_PAGE: u32 = 1000;
@@ -149,6 +150,69 @@ pub async fn delete_books(
     .map_err(|e| Error::Other(e.to_string()))??;
     let _ = app.emit(EVENT_LIBRARY_CHANGED, ());
     Ok(result)
+}
+
+/// Запись в библиотеку в фоновом потоке; после неё интерфейс перечитывает данные.
+async fn write_in_background<T: Send + 'static>(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    f: impl FnOnce(&Library) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let lib = state.library()?;
+    let result = tauri::async_runtime::spawn_blocking(move || f(&lib))
+        .await
+        .map_err(|e| Error::Other(e.to_string()))??;
+    let _ = app.emit(EVENT_LIBRARY_CHANGED, ());
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn update_book(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    changes: BookChanges,
+) -> Result<EditResult> {
+    write_in_background(&app, &state, move |lib| {
+        edit::update_book(&mut lib.connect()?, lib, id, changes, now())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn update_books(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<i64>,
+    changes: BulkChanges,
+) -> Result<EditResult> {
+    write_in_background(&app, &state, move |lib| {
+        edit::update_books(&mut lib.connect()?, lib, &ids, changes, now())
+    })
+    .await
+}
+
+/// Обложка из файла картинки; возвращает новую версию обложки.
+#[tauri::command]
+pub async fn set_cover(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    path: PathBuf,
+) -> Result<i64> {
+    write_in_background(&app, &state, move |lib| {
+        let image = fs::read(&path)?;
+        edit::set_cover(&lib.connect()?, lib, id, image, now_ms())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remove_cover(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<()> {
+    write_in_background(&app, &state, move |lib| {
+        edit::remove_cover(&lib.connect()?, lib, id)
+    })
+    .await
 }
 
 #[tauri::command]

@@ -9,6 +9,8 @@ import { formatNumber, pluralize } from './format';
 const locale = 'ru';
 const num = (n: number) => formatNumber(locale, n);
 const books = (n: number) => pluralize(locale, n, { one: 'книга', few: 'книги', many: 'книг', other: 'книги' });
+/** «у 1 книги», «у 3 книг». */
+const booksGenitive = (n: number) => pluralize(locale, n, { one: 'книги', few: 'книг', many: 'книг', other: 'книги' });
 
 export const ru = {
   locale,
@@ -174,8 +176,59 @@ export const ru = {
   },
 
   stub: {
-    edit: 'Редактор метаданных появится на этапе 3',
     read: 'Читалка появится на этапе 4',
+  },
+
+  editor: {
+    title: 'Изменить метаданные',
+    bulkTitle: (n: number) => `Изменить метаданные: ${num(n)} ${books(n)}`,
+    close: 'Закрыть',
+    fields: {
+      title: 'Название',
+      authors: 'Авторы',
+      series: 'Серия',
+      seriesIndex: '№',
+      rating: 'Рейтинг',
+      tags: 'Теги',
+      publisher: 'Издатель',
+      language: 'Язык',
+      published: 'Издана',
+      isbn: 'ISBN',
+      description: 'Описание',
+    },
+    authorsHint: 'Несколько авторов — через &',
+    tagsHint: 'Через запятую',
+    publishedHint: 'ГГГГ-ММ-ДД',
+    cover: 'Обложка',
+    coverChoose: 'Выбрать файл…',
+    coverRemove: 'Убрать обложку',
+    coverHint: 'Обложка меняется сразу, без «Сохранить»',
+    coverFilter: 'Изображения',
+    ratingClear: 'Без оценки',
+    previous: 'Предыдущая',
+    next: 'Следующая',
+    navHint: 'Изменения сохраняются при переходе',
+    cancel: 'Отмена',
+    save: 'Сохранить',
+    notMoved: (n: number) =>
+      n === 1
+        ? 'Метаданные сохранены, но файлы книги заняты другой программой: папка не переименована'
+        : `Метаданные сохранены, но у ${num(n)} ${booksGenitive(n)} файлы заняты другой программой: папки не переименованы`,
+    invalid: {
+      title: 'Укажите название',
+      authors: 'Укажите хотя бы одного автора',
+      seriesIndex: 'Номер в серии — число не меньше 0',
+      seriesStart: 'Начальный номер — число не меньше 0',
+    },
+    bulk: {
+      hint: 'Пустые поля не меняются',
+      clearSeries: 'Убрать из серии',
+      numberFrom: 'Пронумеровать с',
+      ratingKeep: 'Не менять',
+      addTags: 'Добавить теги',
+      removeTags: 'Убрать теги',
+      clearPublisher: 'Очистить',
+    },
   },
 
   /** Подписи форматов там, где код в базе не совпадает с привычным названием. */
@@ -195,6 +248,7 @@ export const ru = {
     library_unavailable: 'Библиотека недоступна',
     import_running: 'Дождитесь окончания импорта',
     not_found: 'Книга не найдена',
+    invalid_input: 'Недопустимое значение',
     other: 'Что-то пошло не так',
   } as Record<string, string>,
 

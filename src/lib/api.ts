@@ -123,6 +123,39 @@ export interface DeleteResult {
   trashFailed: number;
 }
 
+/** Изменения одной книги: отсутствующее поле не меняется, null очищает. */
+export interface BookChanges {
+  title?: string;
+  authors?: string[];
+  series?: string | null;
+  seriesIndex?: number | null;
+  rating?: number;
+  tags?: string[];
+  publisher?: string | null;
+  language?: string | null;
+  published?: string | null;
+  isbn?: string | null;
+  description?: string | null;
+}
+
+/** Изменения нескольких книг. */
+export interface BulkChanges {
+  authors?: string[];
+  series?: string | null;
+  /** Пронумеровать книги в серии с этого номера (в порядке списка). */
+  seriesStart?: number;
+  rating?: number;
+  addTags?: string[];
+  removeTags?: string[];
+  publisher?: string | null;
+  language?: string | null;
+}
+
+export interface EditResult {
+  /** Сколько книг не удалось переименовать на диске (файлы заняты другой программой). */
+  notMoved: number;
+}
+
 export interface UiStats {
   frames: number;
   maxFrameMs: number;
@@ -151,6 +184,11 @@ export const api = {
   cancelImport: () => invoke<void>('cancel_import'),
   deleteBooks: (ids: number[]) => invoke<DeleteResult>('delete_books', { ids }),
   switchLibrary: (path: string) => invoke<LibraryInfo>('switch_library', { path }),
+  updateBook: (id: number, changes: BookChanges) => invoke<EditResult>('update_book', { id, changes }),
+  updateBooks: (ids: number[], changes: BulkChanges) => invoke<EditResult>('update_books', { ids, changes }),
+  /** Ставит обложку из файла картинки; возвращает новую версию обложки. */
+  setCover: (id: number, path: string) => invoke<number>('set_cover', { id, path }),
+  removeCover: (id: number) => invoke<void>('remove_cover', { id }),
   reportUiStats: (stats: UiStats) => invoke<void>('report_ui_stats', { stats }),
 };
 

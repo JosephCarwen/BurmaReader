@@ -335,11 +335,7 @@ pub fn delete_books(conn: &mut Connection, lib: &Library, ids: &[i64]) -> Result
             }
         }
     }
-    tx.execute_batch(
-        "DELETE FROM authors WHERE id NOT IN (SELECT author_id FROM book_authors);
-         DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM book_tags);
-         DELETE FROM series WHERE id NOT IN (SELECT series_id FROM books WHERE series_id IS NOT NULL);",
-    )?;
+    super::edit::remove_orphans(&tx)?;
     tx.commit()?;
     for &id in ids {
         let _ = fs::remove_file(lib.thumb_path(id));

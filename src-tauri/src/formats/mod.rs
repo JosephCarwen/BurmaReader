@@ -37,6 +37,17 @@ impl Format {
         }
     }
 
+    /// Формат по коду в базе.
+    pub fn from_code(code: &str) -> Option<Self> {
+        Some(match code {
+            "EPUB" => Self::Epub,
+            "FB2" => Self::Fb2,
+            "FBZ" => Self::Fbz,
+            "PDF" => Self::Pdf,
+            _ => return None,
+        })
+    }
+
     /// Расширение файла в библиотеке.
     pub fn extension(self) -> &'static str {
         match self {

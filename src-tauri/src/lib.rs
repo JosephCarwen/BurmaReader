@@ -36,6 +36,10 @@ pub fn run() {
             commands::import_books,
             commands::cancel_import,
             commands::delete_books,
+            commands::update_book,
+            commands::update_books,
+            commands::set_cover,
+            commands::remove_cover,
             commands::switch_library,
         ])
         .setup(|app| {

@@ -16,8 +16,15 @@ export const actions = {
   addFolder(): void {
     void importer.pickFolder();
   },
-  edit(): void {
-    if (hasSelection()) ui.notify(t.stub.edit);
+  /** Одна выделенная книга — редактор книги, несколько — групповой редактор. */
+  async edit(): Promise<void> {
+    if (!hasSelection() || ui.editor) return;
+    if (library.selected.size === 1) {
+      const [id] = library.selected;
+      ui.editor = { kind: 'single', id, index: library.currentId === id ? library.currentIndex : null };
+    } else {
+      ui.editor = { kind: 'bulk', ids: await library.selectedInListOrder() };
+    }
   },
   read(): void {
     if (hasSelection()) ui.notify(t.stub.read);

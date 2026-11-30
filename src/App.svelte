@@ -66,6 +66,20 @@
 {#if importer.reportOpen}
   <ImportReport />
 {/if}
+<!-- Редакторы загружаются отдельным чанком при первом открытии: запуск их не ждёт. -->
+{#if ui.editor}
+  {#key ui.editor}
+    {#if ui.editor.kind === 'single'}
+      {#await import('./lib/components/MetadataEditor.svelte') then { default: MetadataEditor }}
+        <MetadataEditor id={ui.editor.id} index={ui.editor.index} />
+      {/await}
+    {:else}
+      {#await import('./lib/components/BulkEditor.svelte') then { default: BulkEditor }}
+        <BulkEditor ids={ui.editor.ids} />
+      {/await}
+    {/if}
+  {/key}
+{/if}
 <DropOverlay />
 <Toast />
 

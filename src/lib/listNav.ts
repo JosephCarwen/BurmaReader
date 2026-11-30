@@ -29,6 +29,12 @@ export function handleNavKey(e: KeyboardEvent, steps: NavSteps): number | null {
     actions.read();
     return null;
   }
+  // E — изменить метаданные (по физической клавише: работает и в русской раскладке).
+  if (e.code === 'KeyE' && !ctrl && !e.altKey && !e.shiftKey) {
+    e.preventDefault();
+    void actions.edit();
+    return null;
+  }
   if (e.key === 'Delete') {
     e.preventDefault();
     void actions.remove();

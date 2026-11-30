@@ -181,6 +181,81 @@ ul {
   background: var(--accent-hover);
 }
 
+/* Модальное окно редактора (header — заголовок, footer — кнопки). */
+dialog.modal {
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+dialog.modal::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
+
+dialog.modal > form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 34px);
+}
+
+dialog.modal header,
+dialog.modal footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+dialog.modal header {
+  border-bottom: 1px solid var(--border);
+}
+
+dialog.modal footer {
+  border-top: 1px solid var(--border);
+}
+
+dialog.modal h2 {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Поле ввода в диалогах. */
+.field {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  outline: none;
+}
+
+textarea.field {
+  height: auto;
+  padding: 6px 8px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.field:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.field::placeholder {
+  color: var(--text-muted);
+}
+
 .panel-title {
   padding: 8px 10px 6px;
   font-size: 11px;
