@@ -8,6 +8,7 @@ src-tauri/gen/schemas/
 
 # Замеры и временные файлы
 bench-results/
+bench-data/
 *.log
 
 # Редакторы и ОС

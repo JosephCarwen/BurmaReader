@@ -9,7 +9,8 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "tauri": "tauri",
-    "bench:startup": "node scripts/bench-startup.mjs"
+    "bench:startup": "node scripts/bench-startup.mjs",
+    "bench:import": "node scripts/bench-import.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.2",
