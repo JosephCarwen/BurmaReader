@@ -155,14 +155,25 @@ pub fn rename(
         merged,
         not_moved: 0,
     };
-    if category == Category::Authors {
-        // Имя автора — в пути папки книги.
+    if moves_folders(lib, category) {
         result.not_moved = edit::relocate_books(conn, lib, &books, tick)?;
     } else {
         let n = books.len() as u64;
         tick(n, n)?;
     }
     Ok(result)
+}
+
+/// Меняет ли значение справочника папки книг: имя автора есть и в именах файлов, серия и
+/// издатель — если они есть в шаблоне папок.
+fn moves_folders(lib: &Library, category: Category) -> bool {
+    let template = lib.folder_template();
+    match category {
+        Category::Authors => true,
+        Category::Series => template.uses("series") || template.uses("series_index"),
+        Category::Publishers => template.uses("publisher"),
+        Category::Tags | Category::Custom(_) => false,
+    }
 }
 
 fn rename_author(tx: &Transaction<'_>, from: &str, to: &str) -> Result<(Vec<i64>, bool)> {
@@ -359,7 +370,13 @@ fn rename_custom(
 
 /// Убирает значение из всех книг (авторов убрать нельзя: у книги должен быть автор).
 /// Возвращает, сколько книг затронуто.
-pub fn remove(conn: &mut Connection, category: Category, name: &str, now: i64) -> Result<usize> {
+pub fn remove(
+    conn: &mut Connection,
+    lib: &Library,
+    category: Category,
+    name: &str,
+    now: i64,
+) -> Result<usize> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let books = match category {
         Category::Authors => return Err(Error::InvalidInput("category".into())),
@@ -418,6 +435,9 @@ pub fn remove(conn: &mut Connection, category: Category, name: &str, now: i64) -
     }
     edit::remove_orphans(&tx)?;
     tx.commit()?;
+    if moves_folders(lib, category) {
+        edit::relocate_books(conn, lib, &books, &mut |_, _| Ok(()))?;
+    }
     Ok(books.len())
 }
 

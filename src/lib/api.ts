@@ -319,6 +319,10 @@ export const api = {
   /** Объединяет книги others в target: форматы и недостающие данные — в неё, остальные удаляются. */
   mergeBooks: (target: number, others: number[]) =>
     invoke<{ merged: number; formats: number; trashFailed: number }>('merge_books', { target, others }),
+  /** Шаблон папок книг: текущий, по умолчанию и поля. */
+  folderTemplate: () => invoke<{ template: string; default: string; fields: string[] }>('folder_template'),
+  /** Новый шаблон папок: книги переносятся фоновым заданием (возвращает его номер). */
+  setFolderTemplate: (template: string) => invoke<number>('set_folder_template', { template }),
   setCoverBytes: (id: number, bytes: Uint8Array) =>
     invoke<number>('set_cover_bytes', bytes, { headers: { 'book-id': String(id) } }),
   /** Выбирает виртуальную библиотеку (null — все книги). */

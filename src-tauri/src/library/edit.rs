@@ -174,8 +174,15 @@ impl BookChanges {
         Ok(self)
     }
 
-    fn touches_path(&self) -> bool {
-        self.title.is_some() || self.authors.is_some()
+    /// Меняет ли изменение папку книги (по полям, что есть в шаблоне папок).
+    fn touches_path(&self, template: &paths::FolderTemplate) -> bool {
+        self.title.is_some()
+            || self.authors.is_some()
+            || (self.series.is_some() && template.uses("series"))
+            || (self.series_index.is_some() && template.uses("series_index"))
+            || (self.publisher.is_some() && template.uses("publisher"))
+            || (self.language.is_some() && template.uses("language"))
+            || (self.published.is_some() && template.uses("year"))
     }
 }
 
@@ -246,7 +253,7 @@ pub fn update_book(
         ..EditResult::default()
     };
     let mut moves = Vec::new();
-    if changes.touches_path() {
+    if changes.touches_path(&lib.folder_template()) {
         relocate(&tx, lib, id, &mut moves, &mut result)?;
     }
     remove_orphans(&tx)?;
@@ -286,6 +293,7 @@ pub(crate) fn update_each(
 ) -> Result<EditResult> {
     let mut result = EditResult::default();
     let total = ids.len() as u64;
+    let template = lib.folder_template();
     let mut stopped = Ok(());
     for (batch, chunk) in ids.chunks(BATCH).enumerate() {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -300,7 +308,7 @@ pub(crate) fn update_each(
                 other => other?,
             }
             result.changed += 1;
-            if book.touches_path() {
+            if book.touches_path(&template) {
                 relocate(&tx, lib, id, &mut moves, &mut result)?;
             }
         }
@@ -466,7 +474,7 @@ pub(crate) fn refresh_keys(conn: &Connection, id: i64, now: i64) -> Result<()> {
 
 /// Приводит папки и имена файлов книг к их названию и авторам — пачками по BATCH
 /// (после переименования автора или смены шаблона). Возвращает, сколько книг не перенесено.
-pub(crate) fn relocate_books(
+pub fn relocate_books(
     conn: &mut Connection,
     lib: &Library,
     ids: &[i64],
@@ -547,15 +555,18 @@ impl Move {
         self.undo(self.files.len());
     }
 
-    /// Папка прежнего автора, если в ней больше ничего нет.
+    /// Опустевшие папки, где лежала книга (автора, серии…), — до корня библиотеки.
     fn remove_empty_parent(&self, root: &Path) {
         if !self.moves_dir() {
             return;
         }
-        if let Some(parent) = self.from.parent().filter(|p| *p != root)
-            && self.to.parent() != Some(parent)
-        {
-            let _ = fs::remove_dir(parent);
+        let mut dir = self.from.parent();
+        while let Some(d) = dir.filter(|d| *d != root && d.starts_with(root)) {
+            // Папка, в которую книга переехала, остаётся; remove_dir не трогает непустые.
+            if self.to.starts_with(d) || fs::remove_dir(d).is_err() {
+                break;
+            }
+            dir = d.parent();
         }
     }
 }
@@ -568,11 +579,48 @@ fn relocate(
     moves: &mut Vec<Move>,
     result: &mut EditResult,
 ) -> Result<()> {
-    let (title, old_path): (String, String) = tx
-        .prepare_cached("SELECT title, path FROM books WHERE id = ?1")?
-        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    let author = book_strings(tx, BOOK_AUTHORS, id)?.join(" & ");
-    let new_path = paths::book_dir(&author, &title, id);
+    #[allow(clippy::type_complexity)]
+    let (title, old_path, series, series_index, publisher, language, published): (
+        String,
+        String,
+        Option<String>,
+        Option<f64>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = tx
+        .prepare_cached(
+            "SELECT b.title, b.path, s.name, b.series_index, b.publisher, b.language, b.published
+               FROM books b LEFT JOIN series s ON s.id = b.series_id WHERE b.id = ?1",
+        )?
+        .query_row([id], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })?;
+    let authors = book_strings(tx, BOOK_AUTHORS, id)?;
+    let author = authors.join(" & ");
+    let first_author = authors
+        .first()
+        .map(|a| sort::author_sort(a))
+        .unwrap_or_default();
+    let new_path = lib.folder_template().render(&paths::BookFields {
+        author: &author,
+        author_sort: &first_author,
+        title: &title,
+        series: series.as_deref(),
+        series_index,
+        publisher: publisher.as_deref(),
+        language: language.as_deref(),
+        published: published.as_deref(),
+        id,
+    });
     let formats: Vec<(i64, String, String)> = tx
         .prepare_cached("SELECT id, format, file_name FROM formats WHERE book_id = ?1 ORDER BY id")?
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?

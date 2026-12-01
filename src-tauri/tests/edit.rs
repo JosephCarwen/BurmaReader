@@ -11,6 +11,7 @@ use burmareader_lib::library::custom::{self, ColumnDef, ColumnKind};
 use burmareader_lib::library::edit::{self, BookChanges, BulkChanges};
 use burmareader_lib::library::files;
 use burmareader_lib::library::merge;
+use burmareader_lib::library::paths::FolderTemplate;
 use burmareader_lib::library::queries::{self, BookDetails, Sort, SortColumn};
 use burmareader_lib::library::replace::{self, ReplaceField, ReplaceSpec};
 use burmareader_lib::library::{Library, now};
@@ -455,7 +456,14 @@ fn renames_and_merges_catalog_values() {
             .any(|p| p.name == "Азбука-Аттикус" && p.count == 1)
     );
     assert_eq!(
-        catalog::remove(&mut conn, Category::Publishers, "Азбука-Аттикус", now()).unwrap(),
+        catalog::remove(
+            &mut conn,
+            &f.lib,
+            Category::Publishers,
+            "Азбука-Аттикус",
+            now()
+        )
+        .unwrap(),
         1
     );
     assert_eq!(f.count("publisher:аттикус"), 0);
@@ -463,7 +471,7 @@ fn renames_and_merges_catalog_values() {
     // Серия: удаление из всех книг; авторов удалять нельзя.
     let series = f.lib.read(|c| catalog::items(c, Category::Series)).unwrap();
     let name = series[0].name.clone();
-    assert!(catalog::remove(&mut conn, Category::Series, &name, now()).unwrap() >= 1);
+    assert!(catalog::remove(&mut conn, &f.lib, Category::Series, &name, now()).unwrap() >= 1);
     assert_eq!(f.count(&format!("series:\"={name}\"")), 0);
     assert!(
         f.lib
@@ -472,7 +480,16 @@ fn renames_and_merges_catalog_values() {
             .iter()
             .all(|s| s.name != name)
     );
-    assert!(catalog::remove(&mut conn, Category::Authors, "Александр Пушкин", now()).is_err());
+    assert!(
+        catalog::remove(
+            &mut conn,
+            &f.lib,
+            Category::Authors,
+            "Александр Пушкин",
+            now()
+        )
+        .is_err()
+    );
     assert!(matches!(
         catalog::rename(
             &mut conn,
@@ -826,4 +843,70 @@ impl BookDetailsLite {
             publisher: d.publisher,
         }
     }
+}
+
+#[test]
+fn folder_template_moves_books() {
+    let f = library();
+    let mut conn = f.lib.connect().unwrap();
+    let all = f.ids("");
+    let old_dirs: Vec<_> = all
+        .iter()
+        .map(|&id| f.lib.book_dir(&f.details(id).path))
+        .collect();
+
+    let template = FolderTemplate::parse("{author_sort}/{series}/{title} ({id})").unwrap();
+    f.lib.set_folder_template(&conn, template.clone()).unwrap();
+    let not_moved = edit::relocate_books(&mut conn, &f.lib, &all, &mut |_, _| Ok(())).unwrap();
+    assert_eq!(not_moved, 0);
+    for (&id, old) in all.iter().zip(&old_dirs) {
+        let d = f.details(id);
+        let dir = f.lib.book_dir(&d.path);
+        assert!(dir.is_dir(), "{}", d.path);
+        assert!(d.formats.iter().all(|x| dir.join(&x.file_name).is_file()));
+        let depth = d.path.split('/').count();
+        assert_eq!(depth, if d.series.is_some() { 3 } else { 2 }, "{}", d.path);
+        assert!(d.path.contains(','), "фамилия, имя: {}", d.path);
+        if *old != dir {
+            assert!(!old.exists(), "старая папка осталась: {}", old.display());
+        }
+    }
+    // Старые папки авторов опустели и убраны (в корне — только новые папки и база).
+    for old in &old_dirs {
+        let parent = old.parent().unwrap();
+        assert!(!parent.exists() || std::fs::read_dir(parent).unwrap().next().is_some());
+    }
+
+    // Серия есть в шаблоне — её смена переносит книгу.
+    let id = all[0];
+    f.update(
+        id,
+        BookChanges {
+            series: Some(Some("Новая серия".into())),
+            ..BookChanges::default()
+        },
+    )
+    .unwrap();
+    let d = f.details(id);
+    assert!(d.path.contains("/Новая серия/"), "{}", d.path);
+    assert!(f.lib.book_dir(&d.path).is_dir());
+    // Переименование серии в справочнике — тоже.
+    catalog::rename(
+        &mut conn,
+        &f.lib,
+        Category::Series,
+        "Новая серия",
+        "Другая серия",
+        now(),
+        &mut |_, _| Ok(()),
+    )
+    .unwrap();
+    let d = f.details(id);
+    assert!(d.path.contains("/Другая серия/"), "{}", d.path);
+    assert!(f.lib.book_dir(&d.path).is_dir());
+
+    // Шаблон хранится в базе библиотеки.
+    let reopened = Library::open(f.lib.root(), f._dirs.1.path()).unwrap();
+    assert_eq!(reopened.folder_template(), template);
+    assert!(FolderTemplate::parse("{title}").is_err());
 }

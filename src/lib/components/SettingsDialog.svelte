@@ -1,11 +1,12 @@
 <script lang="ts">
   import X from '@lucide/svelte/icons/x';
-  import { open } from '@tauri-apps/plugin-dialog';
+  import { ask, open } from '@tauri-apps/plugin-dialog';
   import { onMount } from 'svelte';
   import { api } from '../api';
   import { errorText } from '../errors';
   import { t } from '../i18n';
   import { importer } from '../state/importer.svelte';
+  import { jobs } from '../state/jobs.svelte';
   import { library } from '../state/library.svelte';
   import { theme, type ThemeChoice } from '../state/theme.svelte';
   import { ui } from '../state/ui.svelte';
@@ -32,6 +33,50 @@
       ui.notify(t.settings.switched);
     } catch (err) {
       libraryError = errorText(err);
+    }
+  }
+
+  // --- Шаблон папок книг ---
+  let template = $state('');
+  let savedTemplate = $state('');
+  let defaultTemplate = $state('');
+  let templateFields = $state<string[]>([]);
+  let templateError = $state<string | null>(null);
+
+  $effect(() => {
+    void library.path;
+    api
+      .folderTemplate()
+      .then((info) => {
+        template = savedTemplate = info.template;
+        defaultTemplate = info.default;
+        templateFields = info.fields;
+      })
+      .catch(() => {});
+  });
+
+  /** Ошибка шаблона или null: части через «/», известные поля, обязателен {id}. */
+  function checkTemplate(value: string): string | null {
+    const segments = value.trim().replaceAll('\\', '/').split('/');
+    if (segments.some((s) => !s.trim())) return t.settings.templateEmptyPart;
+    const fields = [...value.matchAll(/\{([^}]*)\}/g)].map((m) => m[1].trim());
+    const unknown = fields.find((f) => !templateFields.includes(f));
+    if (unknown !== undefined) return t.settings.templateUnknown(unknown);
+    if (!fields.includes('id')) return t.settings.templateNeedsId;
+    return null;
+  }
+
+  async function applyTemplate() {
+    const value = template.trim();
+    templateError = checkTemplate(value);
+    if (templateError || value === savedTemplate) return;
+    const confirmed = await ask(t.settings.templateConfirm, { title: t.settings.template, kind: 'warning' });
+    if (!confirmed) return;
+    try {
+      await api.setFolderTemplate(value);
+      savedTemplate = value;
+    } catch (err) {
+      templateError = errorText(err);
     }
   }
 </script>
@@ -73,6 +118,36 @@
         <p class="note error">{libraryError}</p>
       {/if}
       <p class="muted note">{t.settings.libraryHint}</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>{t.settings.template}</legend>
+      <div class="path-row">
+        <input
+          class="path template"
+          bind:value={template}
+          spellcheck="false"
+          aria-label={t.settings.template}
+          oninput={() => (templateError = null)}
+        />
+        <button
+          type="button"
+          class="button"
+          disabled={jobs.running !== null || template.trim() === savedTemplate}
+          onclick={applyTemplate}
+        >
+          {t.settings.templateApply}
+        </button>
+      </div>
+      {#if templateError}
+        <p class="note error">{templateError}</p>
+      {/if}
+      <p class="muted note">
+        {t.settings.templateHint(templateFields.map((f) => `{${f}}`).join(' '))}
+        {#if template.trim() !== defaultTemplate}
+          <button type="button" class="link" onclick={() => (template = defaultTemplate)}>{t.settings.templateDefault}</button>
+        {/if}
+      </p>
     </fieldset>
 
     <fieldset>
@@ -188,6 +263,21 @@
 
   .custom-row {
     align-items: center;
+  }
+
+  .template {
+    color: var(--text);
+    background: var(--surface);
+    font-family: Consolas, 'Cascadia Mono', monospace;
+    font-size: 12px;
+  }
+
+  .link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    cursor: pointer;
   }
 
   .grow {

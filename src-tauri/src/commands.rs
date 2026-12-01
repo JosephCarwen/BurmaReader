@@ -14,6 +14,7 @@ use crate::library::custom::{self, ColumnDef, CustomColumn};
 use crate::library::edit::{self, BookChanges, BulkChanges, EditResult};
 use crate::library::files;
 use crate::library::merge;
+use crate::library::paths::{self, FolderTemplate};
 use crate::library::queries::FormatInfo;
 use crate::library::queries::{self, BookDetails, BookPage, Cursor, FilterCategory, Sort};
 use crate::library::replace::{self, ReplacePreview, ReplaceSpec};
@@ -415,7 +416,7 @@ pub fn remove_catalog_item(
     name: String,
 ) -> Result<u64> {
     submit_job(&app, &state, "catalogRemove", move |lib, _| {
-        catalog::remove(&mut lib.connect()?, category, &name, now())
+        catalog::remove(&mut lib.connect()?, lib, category, &name, now())
     })
 }
 
@@ -616,4 +617,52 @@ pub async fn merge_books(
         })
     })
     .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderTemplateInfo {
+    template: String,
+    default: &'static str,
+    fields: [&'static str; 9],
+}
+
+/// Шаблон папок книг текущей библиотеки.
+#[tauri::command]
+pub async fn folder_template(state: State<'_, AppState>) -> Result<FolderTemplateInfo> {
+    Ok(FolderTemplateInfo {
+        template: state.library()?.folder_template().as_str().to_string(),
+        default: paths::DEFAULT_TEMPLATE,
+        fields: paths::TEMPLATE_FIELDS,
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelocateResult {
+    /// Сколько книг не перенесено (файлы заняты другой программой).
+    not_moved: usize,
+}
+
+/// Новый шаблон папок: все книги переносятся фоновым заданием.
+#[tauri::command]
+pub fn set_folder_template(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    template: String,
+) -> Result<u64> {
+    let template = FolderTemplate::parse(&template)?;
+    submit_job(&app, &state, "relocateAll", move |lib, job| {
+        let mut conn = lib.connect()?;
+        lib.set_folder_template(&conn, template)?;
+        let ids: Vec<i64> = conn
+            .prepare("SELECT id FROM books ORDER BY id")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let not_moved = edit::relocate_books(&mut conn, lib, &ids, &mut |done, total| {
+            job.library_changed();
+            job.progress(done, total)
+        })?;
+        Ok(RelocateResult { not_moved })
+    })
 }

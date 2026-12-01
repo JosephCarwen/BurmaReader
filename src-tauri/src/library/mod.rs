@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::Connection;
 use rusqlite::functions::FunctionFlags;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::{Error, Result};
 
@@ -38,6 +38,8 @@ pub struct Library {
     reader: Mutex<Connection>,
     /// Текущая виртуальная библиотека: её поиск ограничивает списки и счётчики.
     restriction: Mutex<Option<searches::NamedSearch>>,
+    /// Шаблон папок книг (хранится в базе библиотеки).
+    template: Mutex<paths::FolderTemplate>,
 }
 
 impl Library {
@@ -54,6 +56,7 @@ impl Library {
         let thumbs = cache_root.join("thumbs").join(&id);
         std::fs::create_dir_all(&thumbs)?;
         let restriction = searches::current_virtual(&conn)?;
+        let template = load_template(&conn)?;
         Ok(Self {
             root: root.to_path_buf(),
             db_path,
@@ -61,7 +64,31 @@ impl Library {
             thumbs,
             reader: Mutex::new(conn),
             restriction: Mutex::new(restriction),
+            template: Mutex::new(template),
         })
+    }
+
+    /// Шаблон папок книг.
+    pub fn folder_template(&self) -> paths::FolderTemplate {
+        self.template
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Запоминает шаблон папок (книги переносит вызывающий: edit::relocate_books).
+    pub fn set_folder_template(
+        &self,
+        conn: &Connection,
+        template: paths::FolderTemplate,
+    ) -> Result<()> {
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('folder_template', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [template.as_str()],
+        )?;
+        *self.template.lock().unwrap_or_else(PoisonError::into_inner) = template;
+        Ok(())
     }
 
     /// Текущая виртуальная библиотека.
@@ -137,6 +164,20 @@ impl Library {
             .split('/')
             .fold(self.root.clone(), |p, part| p.join(part))
     }
+}
+
+/// Шаблон папок из базы (испорченный или не заданный — по умолчанию).
+fn load_template(conn: &Connection) -> Result<paths::FolderTemplate> {
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'folder_template'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(value
+        .and_then(|v| paths::FolderTemplate::parse(&v).ok())
+        .unwrap_or_default())
 }
 
 /// SQL-функции BurmaReader. Регистрируются на каждом соединении (нужны миграциям).

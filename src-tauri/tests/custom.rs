@@ -394,7 +394,14 @@ fn custom_columns_store_search_sort_and_list() {
     );
     assert!(!status_now.values.contains(&"Читаю".to_string()));
     assert_eq!(
-        catalog::remove(&mut conn, Category::Custom(marks.id), "классика", now()).unwrap(),
+        catalog::remove(
+            &mut conn,
+            &f.lib,
+            Category::Custom(marks.id),
+            "классика",
+            now()
+        )
+        .unwrap(),
         1
     );
     assert_eq!(f.count("#метки:=классика"), 0);

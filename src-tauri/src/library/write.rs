@@ -136,7 +136,21 @@ pub fn add_book(conn: &Connection, lib: &Library, book: &NewBook<'_>, now: i64) 
         now,
     ])?;
     let id = conn.last_insert_rowid();
-    let relative = paths::book_dir(&display_author, title, id);
+    let first_author = names
+        .first()
+        .map(|n| sort::author_sort(n))
+        .unwrap_or_default();
+    let relative = lib.folder_template().render(&paths::BookFields {
+        author: &display_author,
+        author_sort: &first_author,
+        title,
+        series: meta.series.as_deref(),
+        series_index: meta.series_index,
+        publisher: meta.publisher.as_deref(),
+        language: meta.language.as_deref(),
+        published: meta.published.as_deref(),
+        id,
+    });
     conn.prepare_cached("UPDATE books SET path = ?1 WHERE id = ?2")?
         .execute(params![relative, id])?;
 

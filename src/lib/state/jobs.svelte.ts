@@ -31,6 +31,10 @@ export function summary(job: JobInfo): string {
       const result = job.result as RenameResult;
       return result.notMoved > 0 ? t.editor.notMoved(result.notMoved) : t.catalog.renamed(result.books, result.merged);
     }
+    case 'relocateAll': {
+      const notMoved = (job.result as { notMoved: number }).notMoved;
+      return notMoved > 0 ? t.editor.notMoved(notMoved) : t.settings.templateDone;
+    }
     case 'catalogRemove':
       return t.catalog.removed(job.result as number);
     default:
