@@ -7,8 +7,10 @@ use std::sync::atomic::AtomicBool;
 use burmareader_lib::error::Error;
 use burmareader_lib::import::{self, Observer, Progress};
 use burmareader_lib::library::catalog::{self, Category};
+use burmareader_lib::library::check::{self, Fix};
 use burmareader_lib::library::custom::{self, ColumnDef, ColumnKind};
 use burmareader_lib::library::edit::{self, BookChanges, BulkChanges};
+use burmareader_lib::library::export::{self, ExportOptions};
 use burmareader_lib::library::files;
 use burmareader_lib::library::merge;
 use burmareader_lib::library::opf;
@@ -969,4 +971,179 @@ fn writes_metadata_opf_backups() {
     burmareader_lib::library::write::delete_books(&mut f.lib.connect().unwrap(), &f.lib, &[other])
         .unwrap();
     assert_eq!(opf::write_dirty(&conn, &f.lib, 100).unwrap(), 0);
+}
+
+#[test]
+fn checks_and_fixes_library() {
+    let f = library();
+    let mut conn = f.lib.connect().unwrap();
+    let mut tick = |_: u64, _: u64| Ok(());
+    let clean = check::check(&conn, &f.lib, &mut tick).unwrap();
+    assert_eq!(clean.books, 7);
+    assert!(clean.database.is_empty());
+    for list in [
+        &clean.missing_dirs,
+        &clean.missing_files,
+        &clean.wrong_sizes,
+        &clean.missing_covers,
+        &clean.missing_thumbs,
+    ] {
+        assert!(list.is_empty(), "{list:?}");
+    }
+    assert!(
+        clean.extra_files.is_empty() && clean.extra_dirs.is_empty(),
+        "{:?} {:?}",
+        clean.extra_files,
+        clean.extra_dirs
+    );
+
+    // Портим: файл формата, размер, обложку, миниатюру; лишние файл и папка.
+    let books: Vec<_> = f.ids("").into_iter().map(|id| f.details(id)).collect();
+    let a = &books[0];
+    let b = &books[1];
+    let with_cover = books
+        .iter()
+        .find(|d| d.cover.is_some() && d.id != a.id && d.id != b.id)
+        .unwrap();
+    std::fs::remove_file(f.lib.book_dir(&a.path).join(&a.formats[0].file_name)).unwrap();
+    let b_file = f.lib.book_dir(&b.path).join(&b.formats[0].file_name);
+    let mut bytes = std::fs::read(&b_file).unwrap();
+    bytes.extend_from_slice(b"tail");
+    std::fs::write(&b_file, bytes).unwrap();
+    std::fs::remove_file(f.lib.thumb_path(with_cover.id)).unwrap();
+    std::fs::write(f.lib.book_dir(&b.path).join("заметки.txt"), "x").unwrap();
+    std::fs::create_dir_all(f.lib.root().join("Мусор").join("старое")).unwrap();
+
+    let r = check::check(&conn, &f.lib, &mut tick).unwrap();
+    assert_eq!(r.missing_files.len(), 1);
+    assert_eq!(
+        (r.missing_files[0].id, r.missing_files[0].detail.as_str()),
+        (a.id, a.formats[0].format.as_str())
+    );
+    assert_eq!(r.wrong_sizes.len(), 1);
+    assert_eq!(r.wrong_sizes[0].id, b.id);
+    assert_eq!(r.missing_thumbs.len(), 1);
+    assert!(
+        r.extra_files.iter().any(|p| p.ends_with("/заметки.txt")),
+        "{:?}",
+        r.extra_files
+    );
+    assert_eq!(r.extra_dirs, vec!["Мусор".to_string()]);
+
+    assert_eq!(
+        check::fix(&mut conn, &f.lib, Fix::MissingFiles, &r.missing_files).unwrap(),
+        1
+    );
+    assert!(
+        f.details(a.id)
+            .formats
+            .iter()
+            .all(|x| x.format != a.formats[0].format)
+    );
+    assert_eq!(
+        check::fix(&mut conn, &f.lib, Fix::WrongSizes, &r.wrong_sizes).unwrap(),
+        1
+    );
+    assert_eq!(
+        check::fix(&mut conn, &f.lib, Fix::MissingThumbs, &r.missing_thumbs).unwrap(),
+        1
+    );
+    assert!(f.lib.thumb_path(with_cover.id).is_file());
+    // Обложка без файла убирается из базы.
+    let (path, name) = queries::cover_file(&conn, with_cover.id).unwrap().unwrap();
+    std::fs::remove_file(f.lib.book_dir(&path).join(name)).unwrap();
+    let r = check::check(&conn, &f.lib, &mut tick).unwrap();
+    assert_eq!(r.missing_covers.len(), 1);
+    assert!(r.missing_files.is_empty() && r.wrong_sizes.is_empty() && r.missing_thumbs.is_empty());
+    assert_eq!(
+        check::fix(&mut conn, &f.lib, Fix::MissingCovers, &r.missing_covers).unwrap(),
+        1
+    );
+    assert!(f.details(with_cover.id).cover.is_none());
+
+    // Пропавшая папка книги — и её место среди лишних.
+    let c = &books[2];
+    let moved = f.lib.root().join("перенесено");
+    std::fs::rename(f.lib.book_dir(&c.path), &moved).unwrap();
+    let r = check::check(&conn, &f.lib, &mut tick).unwrap();
+    assert_eq!(
+        r.missing_dirs.iter().map(|i| i.id).collect::<Vec<_>>(),
+        vec![c.id]
+    );
+    assert!(r.extra_dirs.contains(&"перенесено".to_string()));
+
+    assert!(check::extra_path(&f.lib, "Мусор").is_ok());
+    for bad in ["", "..", "a/../b", "burmareader.db", "BurmaReader.db-wal"] {
+        assert!(check::extra_path(&f.lib, bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn exports_files_and_csv() {
+    let f = library();
+    let conn = f.lib.connect().unwrap();
+    let ids = f.ids("");
+    let out = tempfile::tempdir().unwrap();
+    let mut tick = |_: u64, _: u64| Ok(());
+    let options = ExportOptions {
+        target: out.path().to_path_buf(),
+        template: "{author}/{title}".into(),
+        formats: vec![],
+        cover: true,
+        opf: true,
+    };
+    let r = export::export_files(&conn, &f.lib, &ids, &options, &mut tick).unwrap();
+    assert_eq!(r.books, 7);
+    assert_eq!(r.failed, 0);
+    let books: Vec<_> = ids.iter().map(|&id| f.details(id)).collect();
+    let expected: usize = books
+        .iter()
+        .map(|d| d.formats.len() + usize::from(d.cover.is_some()) + 1)
+        .sum();
+    assert_eq!(r.files, expected);
+    let d = &books[0];
+    let dir = out.path().join(d.authors.join(" & "));
+    assert!(dir.is_dir(), "{}", dir.display());
+    // Только выбранные форматы; повторный экспорт не затирает файлы, а добавляет « (2)».
+    let only_fb2 = ExportOptions {
+        formats: vec!["fb2".into()],
+        cover: false,
+        opf: false,
+        ..options.clone()
+    };
+    let r = export::export_files(&conn, &f.lib, &ids, &only_fb2, &mut tick).unwrap();
+    assert_eq!(
+        r.files,
+        books
+            .iter()
+            .filter(|d| d.formats.iter().any(|x| x.format == "FB2"))
+            .count()
+    );
+    let twice: Vec<_> = walk(out.path())
+        .into_iter()
+        .filter(|p| p.contains(" (2).fb2"))
+        .collect();
+    assert_eq!(twice.len(), r.files, "{twice:?}");
+
+    let csv = out.path().join("books.csv");
+    assert_eq!(export::export_csv(&conn, &ids, &csv, &mut tick).unwrap(), 7);
+    let text = std::fs::read_to_string(&csv).unwrap();
+    assert!(text.starts_with('\u{feff}'));
+    let lines: Vec<&str> = text.trim_end().split("\r\n").collect();
+    assert_eq!(lines.len(), 8);
+    assert!(lines[0].contains("Название;Авторы"));
+    assert!(books.iter().all(|d| text.contains(&d.title)));
+}
+
+fn walk(dir: &std::path::Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path.to_string_lossy().into_owned());
+        }
+    }
+    out
 }

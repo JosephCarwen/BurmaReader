@@ -10,8 +10,10 @@ use tauri::{AppHandle, Emitter, State};
 use crate::error::{Error, Result};
 use crate::jobs::{Job, JobInfo};
 use crate::library::catalog::{self, CatalogItem, Category};
+use crate::library::check::{self, BookIssue, Fix};
 use crate::library::custom::{self, ColumnDef, CustomColumn};
 use crate::library::edit::{self, BookChanges, BulkChanges, EditResult};
+use crate::library::export::{self, ExportOptions};
 use crate::library::files;
 use crate::library::merge;
 use crate::library::paths::{self, FolderTemplate};
@@ -664,5 +666,79 @@ pub fn set_folder_template(
             job.progress(done, total)
         })?;
         Ok(RelocateResult { not_moved })
+    })
+}
+
+/// Проверка библиотеки — фоновым заданием (итог — CheckReport).
+#[tauri::command]
+pub fn check_library(app: AppHandle, state: State<'_, AppState>) -> Result<u64> {
+    submit_job(&app, &state, "libraryCheck", move |lib, job| {
+        check::check(&lib.connect()?, lib, &mut |done, total| {
+            job.progress(done, total)
+        })
+    })
+}
+
+/// Исправляет записи отчёта проверки.
+#[tauri::command]
+pub async fn fix_library(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    what: Fix,
+    issues: Vec<BookIssue>,
+) -> Result<usize> {
+    write_in_background(&app, &state, move |lib| {
+        check::fix(&mut lib.connect()?, lib, what, &issues)
+    })
+    .await
+}
+
+/// Лишние файлы и папки из отчёта проверки — в корзину. Возвращает, сколько не удалось.
+#[tauri::command]
+pub async fn trash_extra(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<usize> {
+    write_in_background(&app, &state, move |lib| {
+        let mut failed = 0;
+        for relative in &paths {
+            let path = check::extra_path(lib, relative)?;
+            if path.exists() && trash::delete(&path).is_err() {
+                failed += 1;
+            }
+        }
+        Ok(failed)
+    })
+    .await
+}
+
+/// Экспорт файлов книг в папку по шаблону — фоновым заданием (итог — ExportResult).
+#[tauri::command]
+pub fn export_books(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<i64>,
+    options: ExportOptions,
+) -> Result<u64> {
+    submit_job(&app, &state, "export", move |lib, job| {
+        export::export_files(&lib.connect()?, lib, &ids, &options, &mut |done, total| {
+            job.progress(done, total)
+        })
+    })
+}
+
+/// Таблица CSV по книгам — фоновым заданием (итог — число книг).
+#[tauri::command]
+pub fn export_csv(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<i64>,
+    path: PathBuf,
+) -> Result<u64> {
+    submit_job(&app, &state, "exportCsv", move |lib, job| {
+        export::export_csv(&lib.connect()?, &ids, &path, &mut |done, total| {
+            job.progress(done, total)
+        })
     })
 }

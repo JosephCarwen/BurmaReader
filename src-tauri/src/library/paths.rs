@@ -161,6 +161,15 @@ impl FolderTemplate {
     /// Проверяет шаблон: известные поля, непустые части, есть `{id}` (без него у одинаковых книг
     /// совпали бы папки).
     pub fn parse(s: &str) -> crate::error::Result<Self> {
+        Self::parse_with(s, true)
+    }
+
+    /// Шаблон для экспорта: `{id}` не обязателен (совпавшие имена файлов получают « (2)»).
+    pub fn parse_export(s: &str) -> crate::error::Result<Self> {
+        Self::parse_with(s, false)
+    }
+
+    fn parse_with(s: &str, require_id: bool) -> crate::error::Result<Self> {
         let invalid = |what: &str| crate::error::Error::InvalidInput(format!("template: {what}"));
         let normalized = s.trim().replace('\\', "/");
         let segments: Vec<&str> = normalized.split('/').map(str::trim).collect();
@@ -179,7 +188,7 @@ impl FolderTemplate {
                 }
             }
         }
-        if !has_id {
+        if require_id && !has_id {
             return Err(invalid("id"));
         }
         Ok(Self(segments.join("/")))

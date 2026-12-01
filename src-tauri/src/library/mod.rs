@@ -1,9 +1,11 @@
 //! Библиотека: папка с книгами и база burmareader.db в ней.
 
 pub mod catalog;
+pub mod check;
 pub mod custom;
 pub mod derived;
 pub mod edit;
+pub mod export;
 pub mod files;
 pub mod merge;
 pub mod opf;
