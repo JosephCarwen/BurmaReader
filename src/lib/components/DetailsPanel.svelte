@@ -49,7 +49,7 @@
         {/each}
       </div>
 
-      <button class="button primary read" onclick={actions.read}>
+      <button class="button primary read" onclick={() => book && actions.readBook(book.id)}>
         <BookOpen size={16} />
         {t.details.read}
       </button>
@@ -78,7 +78,10 @@
         <dt>{t.details.formats}</dt>
         <dd class="chips">
           {#each book.formats as f (f.format)}
-            <span class="chip format" title={f.fileName}>{fmt.formatLabel(f.format)} · {fmt.size(f.size)}</span>
+            {@const id = book.id}
+            <button class="chip format" title={t.details.readFormat(fmt.formatLabel(f.format), f.fileName)} onclick={() => actions.readBook(id, f.format)}>
+              {fmt.formatLabel(f.format)} · {fmt.size(f.size)}
+            </button>
           {/each}
         </dd>
         {#if book.rating}

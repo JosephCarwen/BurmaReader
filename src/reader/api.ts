@@ -1,0 +1,107 @@
+/** Команды ядра для читалки (src-tauri/src/reader.rs) и адреса файлов книги (book_files.rs). */
+import { invoke } from '@tauri-apps/api/core';
+
+export type BookFormat = 'EPUB' | 'FB2' | 'FBZ' | 'PDF';
+
+export interface ReadingProgress {
+  /** CFI начала страницы (у PDF — CFI страницы). */
+  position: string;
+  /** Доля прочитанного, 0–1. */
+  percent: number;
+}
+
+export interface Bookmark {
+  id: number;
+  position: string;
+  percent: number;
+  label: string | null;
+  excerpt: string | null;
+  createdAt: number;
+}
+
+export interface NewBookmark {
+  position: string;
+  percent: number;
+  label: string | null;
+  excerpt: string | null;
+}
+
+export interface ArchiveEntry {
+  name: string;
+  size: number;
+}
+
+export interface Fb2TocEntry {
+  label: string;
+  /** «номер раздела» или «номер раздела#data-foliate-id». */
+  href: string;
+  subitems: Fb2TocEntry[];
+}
+
+/** Большой файл XHTML книги EPUB, который читалка берёт частями (src-tauri/src/formats/xhtml_split.rs). */
+export interface SplitEntry {
+  /** Путь файла в архиве. */
+  name: string;
+  /** Шаги CFI от корня документа до элемента, чьи дети поделены на части. */
+  container: number[];
+  /** Части: шаг CFI первого ребёнка контейнера и размер в байтах. */
+  pieces: { start: number; size: number }[];
+}
+
+/** Книга FB2, переведённая ядром в XHTML (src-tauri/src/formats/fb2_html.rs). */
+export interface Fb2Manifest {
+  /** Версия разметки: позиции чтения FB2 сохраняются вместе с ней. */
+  version: number;
+  language: string | null;
+  sections: { size: number; linear: boolean }[];
+  toc: Fb2TocEntry[];
+  /** id элемента → номер раздела (ссылки на сноски). */
+  ids: Record<string, number>;
+}
+
+export interface ReaderBook {
+  library: string;
+  id: number;
+  title: string;
+  authors: string[];
+  format: BookFormat;
+  /** Размер файла в байтах. */
+  size: number;
+  /** Файлы архива EPUB. */
+  entries: ArchiveEntry[];
+  splits: SplitEntry[];
+  fb2: Fb2Manifest | null;
+  progress: ReadingProgress | null;
+  bookmarks: Bookmark[];
+}
+
+/** Какую книгу открыть: из адреса окна (reader.html?library=…&id=…&format=…). */
+export interface BookRef {
+  library: string;
+  id: number;
+  format: BookFormat;
+}
+
+/** Цвета окна под тему читалки. */
+export interface ReaderLook {
+  dark: boolean;
+  background: [number, number, number];
+}
+
+const bookOrigin = navigator.userAgent.includes('Windows') ? 'http://book.localhost' : 'book://localhost';
+
+/** Адрес файла книги; с entry — файла внутри архива EPUB. */
+export function bookUrl(ref: BookRef, entry?: string): string {
+  const base = `${bookOrigin}/${encodeURIComponent(ref.library)}/${ref.id}/${ref.format}`;
+  return entry === undefined ? base : `${base}/${entry.split('/').map(encodeURIComponent).join('/')}`;
+}
+
+export const readerApi = {
+  book: (ref: BookRef) => invoke<ReaderBook>('reader_book', { ...ref }),
+  ready: (look: ReaderLook) => invoke<number>('reader_ready', { look }),
+  setLook: (look: ReaderLook) => invoke<void>('set_reader_look', { look }),
+  saveProgress: (ref: BookRef, progress: ReadingProgress) =>
+    invoke<void>('save_reading_progress', { ...ref, ...progress }),
+  addBookmark: (ref: BookRef, bookmark: NewBookmark) => invoke<Bookmark>('add_bookmark', { ...ref, bookmark }),
+  removeBookmark: (library: string, bookmark: number) => invoke<void>('remove_bookmark', { library, bookmark }),
+};

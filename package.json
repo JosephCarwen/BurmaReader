@@ -6,12 +6,13 @@
   "license": "MIT",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && vite build --config vite.reader.config.ts",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "tauri": "tauri",
     "bench:startup": "node scripts/bench-startup.mjs",
     "bench:import": "node scripts/bench-import.mjs",
-    "bench:library": "node scripts/bench-library.mjs"
+    "bench:library": "node scripts/bench-library.mjs",
+    "bench:reader": "node scripts/bench-reader.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.2",
@@ -24,6 +25,7 @@
   "dependencies": {
     "@lucide/svelte": "^1.84.0",
     "@tauri-apps/api": "~2.12",
-    "@tauri-apps/plugin-dialog": "~2.8"
+    "@tauri-apps/plugin-dialog": "~2.8",
+    "pdfjs-dist": "~6.5.438"
   }
 }

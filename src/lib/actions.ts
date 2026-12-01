@@ -26,8 +26,15 @@ export const actions = {
       ui.editor = { kind: 'bulk', ids: await library.selectedInListOrder() };
     }
   },
+  /** Читать текущую книгу (или первую выделенную). */
   read(): void {
-    if (hasSelection()) ui.notify(t.stub.read);
+    const current = library.currentId;
+    const id = current !== null && library.selected.has(current) ? current : library.selected.values().next().value;
+    if (id !== undefined) actions.readBook(id);
+  },
+  /** Открыть книгу в читалке; format — конкретный формат книги. */
+  readBook(id: number, format?: string): void {
+    api.openReader(id, format ?? null).catch((err: unknown) => ui.notify(errorText(err)));
   },
   async remove(): Promise<void> {
     const ids = [...library.selected];

@@ -11,6 +11,7 @@ const num = (n: number) => formatNumber(locale, n);
 const books = (n: number) => pluralize(locale, n, { one: 'книга', few: 'книги', many: 'книг', other: 'книги' });
 /** «у 1 книги», «у 3 книг». */
 const booksGenitive = (n: number) => pluralize(locale, n, { one: 'книги', few: 'книг', many: 'книг', other: 'книги' });
+const percentFormat = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 });
 
 export const ru = {
   locale,
@@ -140,6 +141,7 @@ export const ru = {
     isbn: 'ISBN',
     description: 'Описание',
     alsoSelected: (n: number) => `И ещё ${num(n)} ${books(n)} в выделении`,
+    readFormat: (format: string, file: string) => `Читать в формате ${format}\n${file}`,
   },
 
   status: {
@@ -175,8 +177,58 @@ export const ru = {
     close: 'Закрыть',
   },
 
-  stub: {
-    read: 'Читалка появится на этапе 4',
+  reader: {
+    loading: 'Открываю книгу…',
+    openFailed: 'Не удалось открыть книгу',
+    contents: 'Оглавление и закладки',
+    contentsHint: 'Оглавление (Ctrl+T) и закладки (Ctrl+B)',
+    toc: 'Оглавление',
+    bookmarks: 'Закладки',
+    noToc: 'В книге нет оглавления',
+    noBookmarks: 'Закладок пока нет. Ctrl+D или кнопка с закладкой отмечают текущую страницу.',
+    addBookmark: 'Добавить закладку (Ctrl+D)',
+    removeBookmark: 'Убрать закладку (Ctrl+D)',
+    deleteBookmark: 'Удалить закладку',
+    back: 'Назад (Alt+←)',
+    forward: 'Вперёд (Alt+→)',
+    prev: 'Предыдущая страница',
+    next: 'Следующая страница',
+    settings: 'Настройки текста',
+    fullscreen: 'Полный экран (F11)',
+    exitFullscreen: 'Выйти из полноэкранного режима (F11)',
+    position: 'Положение в книге',
+    page: (n: number) => `Страница ${num(n)}`,
+    pageOf: (n: number, total: number) => `Страница ${num(n)} из ${num(total)}`,
+    percent: (fraction: number) => `${percentFormat.format(fraction)}`,
+    text: {
+      theme: 'Тема',
+      themeAuto: 'Как в программе',
+      themeLight: 'Светлая',
+      themeSepia: 'Сепия',
+      themeDark: 'Тёмная',
+      font: 'Шрифт',
+      fontBook: 'Как в книге',
+      fontSize: 'Размер шрифта',
+      smaller: 'Меньше (Ctrl+−)',
+      larger: 'Больше (Ctrl++)',
+      lineHeight: 'Межстрочный интервал',
+      margin: 'Поля по бокам',
+      marginY: 'Поля сверху и снизу',
+      maxWidth: 'Ширина строки',
+      columns: 'Колонки',
+      oneColumn: 'Одна',
+      twoColumns: 'Две в широком окне',
+      flow: 'Листать',
+      paginated: 'Страницами',
+      scrolled: 'Прокруткой',
+      justify: 'Выравнивать по ширине',
+      hyphenate: 'Переносы слов',
+      zoom: 'Масштаб',
+      fitPage: 'Страница целиком',
+      fitWidth: 'По ширине',
+      reset: 'Сбросить',
+      close: 'Закрыть',
+    },
   },
 
   editor: {

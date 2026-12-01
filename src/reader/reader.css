@@ -1,0 +1,25 @@
+/* Окно читалки: общие стили программы (app.css) плюс палитра сепии. */
+#reader {
+  height: 100%;
+}
+
+:root[data-reader-theme='sepia'] {
+  --bg: #e9dfc6;
+  --panel: #efe6cf;
+  --surface: #f7f0de;
+  --surface-alt: #f1e8d3;
+  --header-bg: #e9dfc6;
+  --border: #d8c9a6;
+  --border-strong: #c7b48b;
+  --text: #3f3226;
+  --text-muted: #7a6a55;
+  --accent: #9a5b1f;
+  --accent-hover: #844c17;
+  --accent-text: #fffaf0;
+  --hover: rgb(90 60 20 / 0.07);
+  --pressed: rgb(90 60 20 / 0.12);
+  --selected: #e4d2aa;
+  --selected-text: #2e2218;
+  --chip-bg: #e6d9ba;
+  --shadow: 0 8px 28px rgb(60 40 10 / 0.22);
+}

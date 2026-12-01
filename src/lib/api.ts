@@ -190,6 +190,9 @@ export const api = {
   setCover: (id: number, path: string) => invoke<number>('set_cover', { id, path }),
   removeCover: (id: number) => invoke<void>('remove_cover', { id }),
   reportUiStats: (stats: UiStats) => invoke<void>('report_ui_stats', { stats }),
+  /** Открывает книгу в окне читалки; без формата ядро выберет его само. */
+  openReader: (id: number, format: string | null = null) =>
+    invoke<void>('open_reader', { id, format, requestedAt: performance.timeOrigin + performance.now() }),
 };
 
 export const events = {
