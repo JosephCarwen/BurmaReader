@@ -1,5 +1,6 @@
 //! Библиотека: папка с книгами и база burmareader.db в ней.
 
+pub mod catalog;
 pub mod derived;
 pub mod edit;
 pub mod paths;

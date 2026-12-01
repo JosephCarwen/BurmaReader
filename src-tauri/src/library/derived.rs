@@ -18,7 +18,8 @@ UPDATE books SET
         char(1114111)),
     formats_sort = coalesce(
         (SELECT group_concat(f.format, ', ' ORDER BY f.format) FROM formats f WHERE f.book_id = books.id), ''),
-    size = coalesce((SELECT max(f.size) FROM formats f WHERE f.book_id = books.id), 0)
+    size = coalesce((SELECT max(f.size) FROM formats f WHERE f.book_id = books.id), 0),
+    publisher_key = burma_fold(publisher)
 WHERE id = ?1";
 
 const INSERT_FTS: &str = r"

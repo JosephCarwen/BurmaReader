@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 
 use burmareader_lib::error::Error;
 use burmareader_lib::import::{self, Observer, Progress};
+use burmareader_lib::library::catalog::{self, Category};
 use burmareader_lib::library::edit::{self, BookChanges, BulkChanges};
 use burmareader_lib::library::queries::{self, BookDetails, Sort, SortColumn};
 use burmareader_lib::library::{Library, now};
@@ -324,4 +325,159 @@ fn sets_and_removes_cover() {
     assert_eq!(f.details(id).cover, None);
     assert!(!dir.join("cover.png").exists());
     assert!(!f.lib.thumb_path(id).exists());
+}
+
+#[test]
+fn renames_and_merges_catalog_values() {
+    let f = library();
+    let mut conn = f.lib.connect().unwrap();
+    let mut tick = |_: u64, _: u64| Ok(());
+
+    // Автор: переименование переносит папки его книг.
+    let boris = f.ids("author:\"=Борис Стругацкий\"");
+    assert_eq!(boris.len(), 2);
+    let result = catalog::rename(
+        &mut conn,
+        &f.lib,
+        Category::Authors,
+        "Борис Стругацкий",
+        "  Борис  Натанович Стругацкий ",
+        now(),
+        &mut tick,
+    )
+    .unwrap();
+    assert_eq!(
+        (result.books, result.merged, result.not_moved),
+        (2, false, 0)
+    );
+    for &id in &boris {
+        let d = f.details(id);
+        assert!(
+            d.authors
+                .contains(&"Борис Натанович Стругацкий".to_string()),
+            "{:?}",
+            d.authors
+        );
+        assert!(f.lib.book_dir(&d.path).is_dir(), "{}", d.path);
+    }
+    assert_eq!(f.count("author:\"=Борис Натанович Стругацкий\""), 2);
+    // Новое имя ищется по словам.
+    assert!(f.count("натанович") >= 2);
+
+    // Объединение авторов: у книги, где были оба, остаётся один.
+    let arkady = f.count("author:\"=Аркадий Стругацкий\"");
+    let merged = catalog::rename(
+        &mut conn,
+        &f.lib,
+        Category::Authors,
+        "Аркадий Стругацкий",
+        "Борис Натанович Стругацкий",
+        now(),
+        &mut tick,
+    )
+    .unwrap();
+    assert!(merged.merged);
+    assert_eq!(f.count("author:\"=Аркадий Стругацкий\""), 0);
+    assert!(f.count("author:\"=Борис Натанович Стругацкий\"") >= arkady);
+    let items = f
+        .lib
+        .read(|c| catalog::items(c, Category::Authors))
+        .unwrap();
+    assert!(items.iter().all(|a| a.name != "Аркадий Стругацкий"));
+
+    // Ключ сортировки автора меняет порядок книг.
+    // Ключ «Яяя» уводит книги автора в конец списка по авторам.
+    catalog::set_author_sort(&mut conn, "Борис Натанович Стругацкий", "Яяяя").unwrap();
+    let first = f
+        .lib
+        .read(|c| {
+            queries::book_ids(
+                c,
+                Sort {
+                    column: SortColumn::Authors,
+                    descending: true,
+                },
+                "",
+                0,
+                1,
+            )
+        })
+        .unwrap();
+    assert!(
+        f.details(first[0])
+            .authors
+            .contains(&"Борис Натанович Стругацкий".to_string())
+    );
+    assert!(catalog::set_author_sort(&mut conn, "Нет такого", "x").is_err());
+
+    // Тег: переименование в существующий без учёта регистра — объединение.
+    let tags = f.lib.read(|c| catalog::items(c, Category::Tags)).unwrap();
+    let (a, b) = (&tags[0].name, &tags[1].name);
+    let total = f.count(&format!("tag:\"={a}\" or tag:\"={b}\""));
+    let r = catalog::rename(
+        &mut conn,
+        &f.lib,
+        Category::Tags,
+        a,
+        &b.to_uppercase(),
+        now(),
+        &mut tick,
+    )
+    .unwrap();
+    assert!(r.merged);
+    assert_eq!(f.count(&format!("tag:\"={b}\"")), total);
+
+    // Издатель: поиск по подстроке и точно, переименование и удаление из всех книг.
+    assert_eq!(f.count("publisher:азбук"), 1);
+    catalog::rename(
+        &mut conn,
+        &f.lib,
+        Category::Publishers,
+        "Азбука",
+        "Азбука-Аттикус",
+        now(),
+        &mut tick,
+    )
+    .unwrap();
+    assert_eq!(f.count("publisher:\"=азбука-аттикус\""), 1);
+    assert_eq!(f.count("-publisher:аттикус"), 6);
+    let tree = f.lib.read(|c| queries::filter_tree(c, "")).unwrap();
+    let publishers = tree.iter().find(|c| c.key == "publishers").unwrap();
+    assert!(
+        publishers
+            .items
+            .iter()
+            .any(|p| p.name == "Азбука-Аттикус" && p.count == 1)
+    );
+    assert_eq!(
+        catalog::remove(&mut conn, Category::Publishers, "Азбука-Аттикус", now()).unwrap(),
+        1
+    );
+    assert_eq!(f.count("publisher:аттикус"), 0);
+
+    // Серия: удаление из всех книг; авторов удалять нельзя.
+    let series = f.lib.read(|c| catalog::items(c, Category::Series)).unwrap();
+    let name = series[0].name.clone();
+    assert!(catalog::remove(&mut conn, Category::Series, &name, now()).unwrap() >= 1);
+    assert_eq!(f.count(&format!("series:\"={name}\"")), 0);
+    assert!(
+        f.lib
+            .read(|c| catalog::items(c, Category::Series))
+            .unwrap()
+            .iter()
+            .all(|s| s.name != name)
+    );
+    assert!(catalog::remove(&mut conn, Category::Authors, "Александр Пушкин", now()).is_err());
+    assert!(matches!(
+        catalog::rename(
+            &mut conn,
+            &f.lib,
+            Category::Tags,
+            "нет-такого",
+            "x",
+            now(),
+            &mut tick
+        ),
+        Err(Error::NotFound)
+    ));
 }

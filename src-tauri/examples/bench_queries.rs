@@ -25,7 +25,7 @@ const COLUMNS: [SortColumn; 11] = [
     SortColumn::Language,
 ];
 
-const QUERIES: [&str; 12] = [
+const QUERIES: &[&str] = &[
     "север",
     "с",
     "тихий сад",
@@ -38,6 +38,16 @@ const QUERIES: [&str; 12] = [
     "format:fb2",
     "language:en the",
     "description:предательстве",
+    "publisher:горн",
+    "publisher:\"=Издательство «Горная гавань»\"",
+    "tag:драконы or tag:роман",
+    "not tag:роман",
+    "(author:иван or series:хроники) rating:>=3",
+    "format:epub",
+    "rating:>=1",
+    "language:zz",
+    "isbn:999999",
+    "author:\"=нет такого\"",
 ];
 
 fn time<T>(runs: usize, mut f: impl FnMut() -> T) -> (f64, f64) {
@@ -133,6 +143,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  id всех книг (выделить всё)   {med:>6.2} / {max:>6.2}");
     let (med, max) = time(runs, || lib.read(|c| queries::filter_tree(c, "")));
     println!("  дерево фильтров                {med:>6.2} / {max:>6.2}");
+    // Виртуальная библиотека: дерево считается только по её книгам.
+    for scope in ["tag:роман", "-format:fb2"] {
+        let (med, max) = time(runs, || lib.read(|c| queries::filter_tree(c, scope)));
+        println!("  дерево в {scope:<21} {med:>6.2} / {max:>6.2}");
+    }
     let (med, max) = time(runs, || lib.read(|c| queries::book_details(c, 5000)));
     println!("  подробности книги              {med:>6.2} / {max:>6.2}");
     Ok(())

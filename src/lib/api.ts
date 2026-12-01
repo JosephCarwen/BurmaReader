@@ -62,7 +62,24 @@ export interface BookDetails {
   path: string;
 }
 
-export type FilterKey = 'authors' | 'series' | 'tags' | 'formats' | 'rating' | 'saved';
+export type FilterKey = 'authors' | 'series' | 'tags' | 'publishers' | 'formats' | 'rating' | 'saved';
+
+/** Справочник: значения, которые можно переименовать, объединить и убрать из всех книг. */
+export type CatalogCategory = 'authors' | 'series' | 'tags' | 'publishers';
+
+export interface CatalogItem {
+  name: string;
+  /** Ключ сортировки (у авторов). */
+  sort: string | null;
+  count: number;
+}
+
+/** Итог переименования значения справочника. */
+export interface RenameResult {
+  books: number;
+  merged: boolean;
+  notMoved: number;
+}
 
 export interface FilterCategoryData {
   key: FilterKey;
@@ -226,6 +243,14 @@ export const api = {
   saveSearch: (kind: SearchKind, name: string, query: string, previous: string | null = null) =>
     invoke<string>('save_search', { kind, name, query, previous }),
   removeSearch: (kind: SearchKind, name: string) => invoke<void>('remove_search', { kind, name }),
+  catalogItems: (category: CatalogCategory) => invoke<CatalogItem[]>('catalog_items', { category }),
+  /** Переименование значения справочника — фоновое задание (итог — RenameResult). */
+  renameCatalogItem: (category: CatalogCategory, from: string, to: string) =>
+    invoke<number>('rename_catalog_item', { category, from, to }),
+  /** Убрать значение из всех книг — фоновое задание (итог — число книг). */
+  removeCatalogItem: (category: CatalogCategory, name: string) =>
+    invoke<number>('remove_catalog_item', { category, name }),
+  setAuthorSort: (name: string, sort: string) => invoke<number>('set_author_sort', { name, sort }),
   /** Выбирает виртуальную библиотеку (null — все книги). */
   setVirtualLibrary: (name: string | null) => invoke<LibraryInfo>('set_virtual_library', { name }),
   cancelJob: (id: number) => invoke<void>('cancel_job', { id }),

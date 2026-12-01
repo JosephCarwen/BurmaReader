@@ -346,13 +346,6 @@ fn apply(tx: &Transaction<'_>, id: i64, c: &BookChanges, now: i64) -> Result<()>
                 i64::try_from(position).unwrap_or(i64::MAX)
             ])?;
         }
-        // Книга сортируется по первому автору — так, как он записан в таблице авторов.
-        tx.prepare_cached(
-            "UPDATE books SET author_sort = coalesce((SELECT a.sort FROM book_authors ba
-                 JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = ?1 ORDER BY ba.position LIMIT 1), '')
-             WHERE id = ?1",
-        )?
-        .execute([id])?;
     }
     if let Some(series) = &c.series {
         match series {
@@ -410,15 +403,49 @@ fn apply(tx: &Transaction<'_>, id: i64, c: &BookChanges, now: i64) -> Result<()>
             tx.prepare_cached(sql)?.execute(params![value, id])?;
         }
     }
+    refresh_keys(tx, id, now)
+}
+
+/// Пересчитывает ключи книги (сортировка по автору, дубликаты, поиск) и время изменения:
+/// после правки книги или справочника (авторов, серий, тегов, издателей).
+pub(crate) fn refresh_keys(conn: &Connection, id: i64, now: i64) -> Result<()> {
+    // Книга сортируется по первому автору — так, как он записан в таблице авторов.
+    conn.prepare_cached(
+        "UPDATE books SET author_sort = coalesce((SELECT a.sort FROM book_authors ba
+             JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = ?1 ORDER BY ba.position LIMIT 1), '')
+         WHERE id = ?1",
+    )?
+    .execute([id])?;
     // Ключ дубликатов следует за названием и авторами.
-    let title: String = tx
+    let title: String = conn
         .prepare_cached("SELECT title FROM books WHERE id = ?1")?
         .query_row([id], |r| r.get(0))?;
-    let authors = book_strings(tx, BOOK_AUTHORS, id)?;
-    tx.prepare_cached("UPDATE books SET dedup_key = ?1, modified_at = ?2 WHERE id = ?3")?
+    let authors = book_strings(conn, BOOK_AUTHORS, id)?;
+    conn.prepare_cached("UPDATE books SET dedup_key = ?1, modified_at = ?2 WHERE id = ?3")?
         .execute(params![sort::dedup_key(&title, &authors), now, id])?;
-    derived::refresh(tx, id)?;
-    Ok(())
+    derived::refresh(conn, id)
+}
+
+/// Приводит папки и имена файлов книг к их названию и авторам — пачками по BATCH
+/// (после переименования автора или смены шаблона). Возвращает, сколько книг не перенесено.
+pub(crate) fn relocate_books(
+    conn: &mut Connection,
+    lib: &Library,
+    ids: &[i64],
+    tick: Tick<'_>,
+) -> Result<usize> {
+    let mut result = EditResult::default();
+    let total = ids.len() as u64;
+    for (batch, chunk) in ids.chunks(BATCH).enumerate() {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut moves = Vec::new();
+        for &id in chunk {
+            relocate(&tx, lib, id, &mut moves, &mut result)?;
+        }
+        finish(tx, lib, &moves)?;
+        tick(((batch + 1) * BATCH).min(ids.len()) as u64, total)?;
+    }
+    Ok(result.not_moved)
 }
 
 /// Убирает авторов, теги и серии, у которых не осталось книг.

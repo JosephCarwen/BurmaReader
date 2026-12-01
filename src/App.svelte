@@ -1,5 +1,6 @@
 <script lang="ts">
   import BookTable from './lib/components/BookTable.svelte';
+  import CatalogDialog from './lib/components/CatalogDialog.svelte';
   import CoverGrid from './lib/components/CoverGrid.svelte';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
   import DetailsPanel from './lib/components/DetailsPanel.svelte';
@@ -66,6 +67,11 @@
 {/if}
 {#if importer.reportOpen}
   <ImportReport />
+{/if}
+{#if ui.catalog}
+  {#key ui.catalog}
+    <CatalogDialog category={ui.catalog.category} item={ui.catalog.item} />
+  {/key}
 {/if}
 {#if ui.searchDialog}
   {#key ui.searchDialog}

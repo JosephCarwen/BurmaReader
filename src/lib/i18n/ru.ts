@@ -66,7 +66,35 @@ export const ru = {
     formats: 'Форматы',
     rating: 'Рейтинг',
     saved: 'Сохранённые поиски',
+    publishers: 'Издатели',
     noRating: 'Без оценки',
+  },
+
+  catalog: {
+    manage: 'Управлять…',
+    rename: 'Переименовать…',
+    sortKey: 'Ключ сортировки…',
+    remove: 'Убрать из всех книг…',
+    find: 'Найти',
+    name: 'Название',
+    sort: 'Ключ сортировки',
+    books: 'Книг',
+    selectHint: 'Выберите значение в списке',
+    empty: 'Ничего не найдено',
+    apply: 'Переименовать',
+    applySort: 'Изменить ключ',
+    removeButton: 'Убрать из всех книг',
+    authorsHint: 'Переименование автора переносит папки его книг. Если такое имя уже есть, значения объединяются.',
+    hint: 'Если такое имя уже есть, значения объединяются.',
+    mergeTitle: 'Объединение',
+    mergeConfirm: (from: string, to: string) => `«${to}» уже есть. Объединить с ним «${from}»?`,
+    removeTitle: 'Убрать из всех книг',
+    removeConfirm: (name: string, n: number) => `Убрать «${name}» у ${num(n)} ${booksGenitive(n)}? Сами книги останутся.`,
+    renamed: (n: number, merged: boolean) =>
+      merged ? `Объединено, затронуто: ${num(n)} ${books(n)}` : `Переименовано у ${num(n)} ${booksGenitive(n)}`,
+    removed: (n: number) => `Убрано у ${num(n)} ${booksGenitive(n)}`,
+    sortSaved: 'Ключ сортировки сохранён',
+    close: 'Закрыть',
   },
 
   savedSearch: {
@@ -151,6 +179,8 @@ export const ru = {
   jobs: {
     titles: {
       bulkEdit: 'Изменение книг',
+      catalogRename: 'Переименование',
+      catalogRemove: 'Удаление из книг',
       other: 'Задание',
     } as Record<string, string>,
     progress: (title: string, done: number, total: number) =>

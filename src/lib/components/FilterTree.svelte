@@ -1,5 +1,6 @@
 <script lang="ts">
   import Bookmark from '@lucide/svelte/icons/bookmark';
+  import Building2 from '@lucide/svelte/icons/building-2';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import FileType from '@lucide/svelte/icons/file-type';
   import Library from '@lucide/svelte/icons/library';
@@ -9,7 +10,7 @@
   import Users from '@lucide/svelte/icons/users';
   import X from '@lucide/svelte/icons/x';
   import { ask } from '@tauri-apps/plugin-dialog';
-  import type { FilterKey } from '../api';
+  import { api, type CatalogCategory, type FilterKey } from '../api';
   import { errorText } from '../errors';
   import { fmt, t } from '../i18n';
   import { filters, type FilterCategory, type FilterItem } from '../state/filters.svelte';
@@ -21,7 +22,17 @@
 
   const ROW_HEIGHT = 24;
   const OVERSCAN = 8;
-  const ICONS = { authors: Users, series: Library, tags: Tag, formats: FileType, rating: Star, saved: Bookmark };
+  const ICONS = {
+    authors: Users,
+    series: Library,
+    tags: Tag,
+    publishers: Building2,
+    formats: FileType,
+    rating: Star,
+    saved: Bookmark,
+  };
+  const CATALOGS: readonly FilterKey[] = ['authors', 'series', 'tags', 'publishers'];
+  const isCatalog = (key: FilterKey): key is CatalogCategory => CATALOGS.includes(key);
 
   /** Дерево разворачивается в плоский список строк: так его можно виртуализировать. */
   type Row =
@@ -32,6 +43,7 @@
     authors: true,
     series: false,
     tags: true,
+    publishers: false,
     formats: true,
     rating: false,
     saved: true,
@@ -105,7 +117,36 @@
         { kind: 'action', label: t.savedSearch.remove, action: () => void removeSaved(saved.name) },
       ];
     }
+    if (isCatalog(key)) {
+      const name = item.label;
+      const entries: MenuEntry[] = [
+        { kind: 'title', label: name },
+        { kind: 'action', label: t.catalog.rename, action: () => (ui.catalog = { category: key, item: name }) },
+      ];
+      if (key === 'authors') {
+        entries.push({ kind: 'action', label: t.catalog.sortKey, action: () => (ui.catalog = { category: key, item: name }) });
+      } else {
+        entries.push({ kind: 'action', label: t.catalog.remove, action: () => void removeEverywhere(key, name, item.count) });
+      }
+      entries.push({ kind: 'separator' }, { kind: 'action', label: t.catalog.manage, action: () => (ui.catalog = { category: key, item: null }) });
+      return entries;
+    }
     return [];
+  }
+
+  async function removeEverywhere(category: CatalogCategory, name: string, count: number) {
+    const confirmed = await ask(t.catalog.removeConfirm(name, count), { title: t.catalog.removeTitle, kind: 'warning' });
+    if (confirmed) await api.removeCatalogItem(category, name).catch((err: unknown) => ui.notify(errorText(err)));
+  }
+
+  function openCategoryMenu(e: MouseEvent, key: FilterKey) {
+    if (!isCatalog(key)) return;
+    e.preventDefault();
+    menu = {
+      x: e.clientX,
+      y: e.clientY,
+      items: [{ kind: 'action', label: t.catalog.manage, action: () => (ui.catalog = { category: key, item: null }) }],
+    };
   }
 
   async function removeSaved(name: string) {
@@ -176,6 +217,7 @@
               class="node category"
               disabled={needle !== ''}
               onclick={() => (expanded[row.key] = !expanded[row.key])}
+              oncontextmenu={(e) => openCategoryMenu(e, row.key)}
             >
               <ChevronRight size={14} class={row.open ? 'chevron open' : 'chevron'} />
               <Icon size={15} class="cat-icon" />

@@ -8,7 +8,13 @@ type Migration = fn(&Transaction<'_>) -> Result<()>;
 
 /// Миграции по порядку; индекс + 1 = версия схемы после применения.
 /// Выпущенные миграции не менять: только добавлять новые.
-const MIGRATIONS: &[Migration] = &[migration_1, migration_2, migration_3, migration_4];
+const MIGRATIONS: &[Migration] = &[
+    migration_1,
+    migration_2,
+    migration_3,
+    migration_4,
+    migration_5,
+];
 
 fn migration_1(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(MIGRATION_1)?;
@@ -27,6 +33,11 @@ fn migration_3(tx: &Transaction<'_>) -> Result<()> {
 
 fn migration_4(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(MIGRATION_4)?;
+    Ok(())
+}
+
+fn migration_5(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(MIGRATION_5)?;
     Ok(())
 }
 
@@ -225,6 +236,14 @@ CREATE TABLE virtual_libraries (
     name TEXT NOT NULL,
     query TEXT NOT NULL
 ) WITHOUT ROWID;
+";
+
+/// Ключ издателя (fold, как у серий и тегов): поиск `publisher:` и справочник издателей
+/// без учёта регистра и «ё». Индекс покрывает и группировку с написанием.
+const MIGRATION_5: &str = r"
+ALTER TABLE books ADD COLUMN publisher_key TEXT;
+UPDATE books SET publisher_key = burma_fold(publisher) WHERE publisher IS NOT NULL;
+CREATE INDEX books_publisher_key ON books(publisher_key, publisher);
 ";
 
 /// Приводит схему к последней версии.

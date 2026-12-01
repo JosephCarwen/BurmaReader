@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::error::{Error, Result};
 use crate::jobs::{Job, JobInfo};
+use crate::library::catalog::{self, CatalogItem, Category};
 use crate::library::edit::{self, BookChanges, BulkChanges, EditResult};
 use crate::library::queries::{self, BookDetails, BookPage, Cursor, FilterCategory, Sort};
 use crate::library::searches::{self, NamedSearch, SearchKind};
@@ -359,4 +360,64 @@ pub async fn switch_library(
     crate::reader::close_all(&app);
     let _ = app.emit(EVENT_LIBRARY_CHANGED, ());
     library_info_of(&state)
+}
+
+/// Значения справочника (авторы, серии, теги, издатели) с числом книг — по всей библиотеке.
+#[tauri::command]
+pub async fn catalog_items(
+    state: State<'_, AppState>,
+    category: Category,
+) -> Result<Vec<CatalogItem>> {
+    state.library()?.read(|c| catalog::items(c, category))
+}
+
+/// Переименование (или объединение) значения справочника — фоновым заданием.
+#[tauri::command]
+pub fn rename_catalog_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    category: Category,
+    from: String,
+    to: String,
+) -> Result<u64> {
+    submit_job(&app, &state, "catalogRename", move |lib, job| {
+        catalog::rename(
+            &mut lib.connect()?,
+            lib,
+            category,
+            &from,
+            &to,
+            now(),
+            &mut |done, total| {
+                job.library_changed();
+                job.progress(done, total)
+            },
+        )
+    })
+}
+
+/// Удаление значения справочника из всех книг — фоновым заданием (итог — число книг).
+#[tauri::command]
+pub fn remove_catalog_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    category: Category,
+    name: String,
+) -> Result<u64> {
+    submit_job(&app, &state, "catalogRemove", move |lib, _| {
+        catalog::remove(&mut lib.connect()?, category, &name, now())
+    })
+}
+
+#[tauri::command]
+pub async fn set_author_sort(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    sort: String,
+) -> Result<usize> {
+    write_in_background(&app, &state, move |lib| {
+        catalog::set_author_sort(&mut lib.connect()?, &name, &sort)
+    })
+    .await
 }

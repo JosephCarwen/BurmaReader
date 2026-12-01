@@ -1,17 +1,23 @@
 /** Фоновые задания ядра (src-tauri/src/jobs.rs): ход работы в строке состояния, итог — сообщением. */
-import { api, events, type EditResult, type JobInfo } from '../api';
+import { api, events, type EditResult, type JobInfo, type RenameResult } from '../api';
 import { errorText } from '../errors';
 import { t } from '../i18n';
 import { ui } from './ui.svelte';
 
 const isActive = (job: JobInfo) => job.state === 'queued' || job.state === 'running';
 
+/**
+ * Итог задания может прийти раньше, чем команда, поставившая его, вернёт номер: столько
+ * итог ждёт, не захочет ли его кто-то (wait), прежде чем показаться сообщением.
+ */
+const CLAIM_MS = 150;
+
 export function jobTitle(job: JobInfo): string {
   return t.jobs.titles[job.kind] ?? t.jobs.titles.other;
 }
 
 /** Итог задания для сообщения. */
-function summary(job: JobInfo): string {
+export function summary(job: JobInfo): string {
   const title = jobTitle(job);
   if (job.state === 'cancelled') return t.jobs.cancelled(title);
   if (job.state === 'failed') return t.jobs.failed(title, errorText(job.error));
@@ -20,6 +26,12 @@ function summary(job: JobInfo): string {
       const result = job.result as EditResult;
       return result.notMoved > 0 ? t.editor.notMoved(result.notMoved) : t.editor.bulkDone(result.changed);
     }
+    case 'catalogRename': {
+      const result = job.result as RenameResult;
+      return result.notMoved > 0 ? t.editor.notMoved(result.notMoved) : t.catalog.renamed(result.books, result.merged);
+    }
+    case 'catalogRemove':
+      return t.catalog.removed(job.result as number);
     default:
       return t.jobs.done(title);
   }
@@ -31,6 +43,8 @@ class JobsState {
   running = $derived(this.active.find((j) => j.state === 'running') ?? null);
   /** Итоги заданий по номеру (для тех, кто ждёт конкретное задание). */
   #waiters = new Map<number, (job: JobInfo) => void>();
+  /** Завершённые задания, итог которых ещё никто не забрал. */
+  #unclaimed = new Map<number, JobInfo>();
 
   async init(): Promise<void> {
     await events.onJob((job) => this.#update(job));
@@ -46,14 +60,38 @@ class JobsState {
     }
     this.active = others;
     const waiter = this.#waiters.get(job.id);
-    this.#waiters.delete(job.id);
-    if (waiter) waiter(job);
-    else ui.notify(summary(job), job.state === 'failed' ? 6000 : 4000);
+    if (waiter) {
+      this.#waiters.delete(job.id);
+      waiter(job);
+      return;
+    }
+    this.#unclaimed.set(job.id, job);
+    setTimeout(() => {
+      if (this.#unclaimed.delete(job.id)) ui.notify(summary(job), job.state === 'failed' ? 6000 : 4000);
+    }, CLAIM_MS);
   }
 
   /** Ждать итога задания (сообщение об итоге тогда не показывается). */
   wait(id: number): Promise<JobInfo> {
-    return new Promise((resolve) => this.#waiters.set(id, resolve));
+    const done = this.#unclaimed.get(id);
+    if (done) {
+      this.#unclaimed.delete(id);
+      return Promise.resolve(done);
+    }
+    return new Promise((resolve) => {
+      this.#waiters.set(id, resolve);
+      // Итог мог прийти ещё раньше и уйти в сообщение: тогда он есть в списке ядра.
+      api
+        .jobs()
+        .then((all) => {
+          const job = all.find((j) => j.id === id);
+          if (job && !isActive(job) && this.#waiters.get(id) === resolve) {
+            this.#waiters.delete(id);
+            resolve(job);
+          }
+        })
+        .catch(() => {});
+    });
   }
 
   cancel(id: number): void {

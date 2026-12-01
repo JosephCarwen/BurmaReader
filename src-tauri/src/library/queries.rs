@@ -395,21 +395,36 @@ pub struct FilterCategory {
 /// под `scope` (поиск текущей виртуальной библиотеки; пустой — вся библиотека).
 pub fn filter_tree(conn: &Connection, scope: &str) -> Result<Vec<FilterCategory>> {
     let scope = filter(conn, scope);
-    // Книги в пределах scope: подзапрос, общий для всех категорий.
-    let books = (!scope.conditions.is_empty())
-        .then(|| format!("SELECT b.id FROM books b{}", scope.where_clause()));
-    let within = |column: &str| {
-        books
-            .as_ref()
-            .map_or_else(String::new, |b| format!(" WHERE {column} IN ({b})"))
+    let scoped = !scope.conditions.is_empty();
+    if scoped {
+        // Книги виртуальной библиотеки — один раз во временную таблицу соединения, а не
+        // подзапросом в каждой из шести категорий.
+        conn.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS scope_books (id INTEGER PRIMARY KEY);
+             DELETE FROM temp.scope_books;",
+        )?;
+        conn.prepare_cached(&format!(
+            "INSERT INTO temp.scope_books SELECT b.id FROM books b{}",
+            scope.where_clause()
+        ))?
+        .execute(params_from_iter(&scope.params))?;
+    }
+    // `+`: SQLite идёт по индексу категории и сверяет книгу с таблицей, а не перебирает книги
+    // по одной (чтение строк книг вразброс в разы медленнее).
+    let within = |column: &str, joiner: &str| {
+        if scoped {
+            format!(" {joiner} +{column} IN temp.scope_books")
+        } else {
+            String::new()
+        }
     };
-    let queries: [(&'static str, String); 5] = [
+    let queries: [(&'static str, String); 6] = [
         (
             "authors",
             format!(
                 "SELECT a.name, count(*) FROM authors a JOIN book_authors ba ON ba.author_id = a.id{}
                  GROUP BY a.id ORDER BY a.sort, a.name",
-                within("ba.book_id")
+                within("ba.book_id", "WHERE")
             ),
         ),
         (
@@ -417,7 +432,7 @@ pub fn filter_tree(conn: &Connection, scope: &str) -> Result<Vec<FilterCategory>
             format!(
                 "SELECT s.name, count(*) FROM series s JOIN books b ON b.series_id = s.id{}
                  GROUP BY s.id ORDER BY s.sort",
-                within("b.id")
+                within("b.id", "WHERE")
             ),
         ),
         (
@@ -425,21 +440,30 @@ pub fn filter_tree(conn: &Connection, scope: &str) -> Result<Vec<FilterCategory>
             format!(
                 "SELECT t.name, count(*) FROM tags t JOIN book_tags bt ON bt.tag_id = t.id{}
                  GROUP BY t.id ORDER BY t.sort",
-                within("bt.book_id")
+                within("bt.book_id", "WHERE")
+            ),
+        ),
+        // Издатели — без учёта регистра и «ё», как в поиске: одно написание на ключ.
+        (
+            "publishers",
+            format!(
+                "SELECT min(b.publisher), count(*) FROM books b WHERE b.publisher_key IS NOT NULL{}
+                 GROUP BY b.publisher_key ORDER BY b.publisher_key",
+                within("b.id", "AND")
             ),
         ),
         (
             "formats",
             format!(
                 "SELECT f.format, count(*) FROM formats f{} GROUP BY f.format ORDER BY f.format",
-                within("f.book_id")
+                within("f.book_id", "WHERE")
             ),
         ),
         (
             "rating",
             format!(
                 "SELECT CAST(b.rating AS TEXT), count(*) FROM books b{} GROUP BY b.rating ORDER BY b.rating DESC",
-                within("b.id")
+                within("b.id", "WHERE")
             ),
         ),
     ];
@@ -447,13 +471,8 @@ pub fn filter_tree(conn: &Connection, scope: &str) -> Result<Vec<FilterCategory>
         .into_iter()
         .map(|(key, sql)| {
             let mut stmt = conn.prepare_cached(&sql)?;
-            let params = if books.is_some() {
-                scope.params.as_slice()
-            } else {
-                &[]
-            };
             let items = stmt
-                .query_map(params_from_iter(params), |r| {
+                .query_map([], |r| {
                     Ok(FilterItem {
                         name: r.get(0)?,
                         count: r.get(1)?,

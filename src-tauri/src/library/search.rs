@@ -5,7 +5,8 @@
 //! - `"слова в кавычках"` — фраза;
 //! - `поле:значение` — подстрока без учёта регистра: `author:толст`, `tag:фант`, `series:маяк`;
 //! - `поле:"=значение"` — точное совпадение: `author:"=Лев Толстой"`;
-//! - `title:`, `publisher:`, `description:` — по началу слов в этом поле;
+//! - `publisher:` — подстрока в издателе, как у серии;
+//! - `title:`, `description:` — по началу слов в этом поле;
 //! - `format:epub`, `language:ru`, `isbn:978…`, `rating:4`, `rating:>=4`, `rating:0` (без оценки);
 //! - минус перед условием исключает его: `-tag:фантастика`;
 //! - условия без связки должны выполняться одновременно; `or` — любое из них, `and` — все,
@@ -31,7 +32,6 @@ pub enum TextField {
     /// Название, авторы, серия и теги.
     Any,
     Title,
-    Publisher,
     Description,
 }
 
@@ -54,6 +54,7 @@ pub enum Term {
     Author(Match),
     Series(Match),
     Tag(Match),
+    Publisher(Match),
     /// Код формата в базе (EPUB, FB2, FBZ, PDF).
     Format(String),
     Rating(Cmp, u8),
@@ -349,10 +350,7 @@ fn make_term(f: Field, raw: &str) -> Option<Term> {
             field: TextField::Title,
             text: value.to_string(),
         },
-        Field::Publisher => Term::Text {
-            field: TextField::Publisher,
-            text: value.to_string(),
-        },
+        Field::Publisher => Term::Publisher(name_match()),
         Field::Description => Term::Text {
             field: TextField::Description,
             text: value.to_string(),
@@ -492,7 +490,7 @@ impl Compiler<'_> {
         let mut parts = Vec::new();
         if !positive.is_empty() {
             parts.push((
-                "b.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)".to_string(),
+                "+b.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)".to_string(),
                 vec![Value::Text(positive.join(" AND "))],
             ));
         }
@@ -535,7 +533,7 @@ impl Compiler<'_> {
             Term::Text { field, text } => {
                 let query = fts_query(*field, text)?;
                 Some((
-                    format!("b.id {not}IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)"),
+                    format!("+b.id {not}IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)"),
                     vec![Value::Text(query)],
                 ))
             }
@@ -577,7 +575,6 @@ fn fts_query(field: TextField, text: &str) -> Option<String> {
     let columns = match field {
         TextField::Any => "title authors series tags",
         TextField::Title => "title",
-        TextField::Publisher => "publisher",
         TextField::Description => "description",
     };
     Some(format!(
@@ -607,32 +604,40 @@ fn name_condition(column: &str, m: &Match, params: &mut Vec<Value>) -> String {
     }
 }
 
-/// Условие для нетекстового поля. Подзапросы выбирают id книг, поэтому отрицание (NOT IN)
-/// работает и для книг без серии или тегов.
+/// Условие для нетекстового поля: «id книги в подзапросе». Подзапрос считается один раз, а `+`
+/// не даёт SQLite начинать с него (перебирать найденные книги по одной и потом сортировать —
+/// тысячи чтений строк вразброс): список идёт по индексу сортировки и сверяется с подзапросом.
+/// Отрицание (NOT IN) работает и для книг без серии или тегов. Справочник (авторы, теги, серии)
+/// фильтруется первым: он маленький.
 fn condition(term: &Term, negated: bool, params: &mut Vec<Value>) -> String {
     let not = if negated { "NOT " } else { "" };
+    let books = |sql: &str| format!("+b.id {not}IN ({sql})");
     match term {
         Term::Author(m) => {
             let c = name_condition("a.key", m, params);
-            format!(
-                "b.id {not}IN (SELECT ba.book_id FROM book_authors ba JOIN authors a ON a.id = ba.author_id WHERE {c})"
-            )
+            books(&format!(
+                "SELECT ba.book_id FROM book_authors ba WHERE ba.author_id IN (SELECT a.id FROM authors a WHERE {c})"
+            ))
         }
         Term::Tag(m) => {
             let c = name_condition("t.sort", m, params);
-            format!(
-                "b.id {not}IN (SELECT bt.book_id FROM book_tags bt JOIN tags t ON t.id = bt.tag_id WHERE {c})"
-            )
+            books(&format!(
+                "SELECT bt.book_id FROM book_tags bt WHERE bt.tag_id IN (SELECT t.id FROM tags t WHERE {c})"
+            ))
         }
         Term::Series(m) => {
             let c = name_condition("s.sort", m, params);
-            format!(
-                "b.id {not}IN (SELECT sb.id FROM books sb JOIN series s ON s.id = sb.series_id WHERE {c})"
-            )
+            books(&format!(
+                "SELECT sb.id FROM books sb WHERE sb.series_id IN (SELECT s.id FROM series s WHERE {c})"
+            ))
+        }
+        Term::Publisher(m) => {
+            let c = name_condition("pb.publisher_key", m, params);
+            books(&format!("SELECT pb.id FROM books pb WHERE {c}"))
         }
         Term::Format(code) => {
             params.push(Value::Text(code.clone()));
-            format!("b.id {not}IN (SELECT f.book_id FROM formats f WHERE f.format = ?)")
+            books("SELECT f.book_id FROM formats f WHERE f.format = ?")
         }
         Term::Rating(cmp, n) => {
             params.push(Value::Integer(i64::from(*n)));
@@ -643,15 +648,17 @@ fn condition(term: &Term, negated: bool, params: &mut Vec<Value>) -> String {
                 Cmp::Gt => ">",
                 Cmp::Ge => ">=",
             };
-            format!("{not}(b.rating {op} ?)")
+            books(&format!(
+                "SELECT rb.id FROM books rb WHERE rb.rating {op} ?"
+            ))
         }
         Term::Language(code) => {
             params.push(Value::Text(format!("{}%", code.replace(['%', '_'], ""))));
-            format!("{not}(lower(coalesce(b.language, '')) LIKE ?)")
+            books("SELECT lb.id FROM books lb WHERE lower(coalesce(lb.language, '')) LIKE ?")
         }
         Term::Isbn(digits) => {
             params.push(Value::Text(like_pattern(digits)));
-            format!("{not}(coalesce(b.isbn, '') LIKE ? ESCAPE '\\')")
+            books("SELECT ib.id FROM books ib WHERE coalesce(ib.isbn, '') LIKE ? ESCAPE '\\'")
         }
         Term::Text { .. } | Term::Saved(_) => {
             unreachable!("текст и сохранённые поиски разбирает Compiler")
@@ -773,7 +780,7 @@ mod tests {
             f.params[0],
             Value::Text(r#"{title authors series tags} : "война" * AND {title authors series tags} : "мир" *"#.into())
         );
-        assert!(f.conditions[1].starts_with("b.id NOT IN"));
+        assert!(f.conditions[1].starts_with("+b.id NOT IN"));
     }
 
     #[test]
@@ -804,7 +811,7 @@ mod tests {
         let f = filter_with("поиск:Фантастика rating:5", &saved);
         assert_eq!(f.conditions.len(), 2);
         assert!(
-            f.conditions[0].starts_with("((b.id IN"),
+            f.conditions[0].starts_with("((+b.id IN"),
             "{}",
             f.conditions[0]
         );

@@ -1,3 +1,5 @@
+import type { CatalogCategory } from '../api';
+
 const TOAST_MS = 2500;
 
 /** Какой редактор метаданных открыт: одна книга (index — её строка в списке) или несколько. */
@@ -15,6 +17,8 @@ class UiState {
   settingsOpen = $state(false);
   editor = $state<EditorRequest | null>(null);
   searchDialog = $state<SearchDialogRequest | null>(null);
+  /** Окно справочника: категория и значение, выбранное при открытии. */
+  catalog = $state<{ category: CatalogCategory; item: string | null } | null>(null);
   toast = $state<string | null>(null);
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
 

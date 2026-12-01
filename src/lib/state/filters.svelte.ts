@@ -26,6 +26,7 @@ const PREFIXES: Record<FilterKey, string> = {
   authors: 'author:',
   series: 'series:',
   tags: 'tag:',
+  publishers: 'publisher:',
   formats: 'format:',
   rating: 'rating:',
   saved: 'search:',
