@@ -13,7 +13,7 @@ import type { Book } from '../../vendor/foliate-js/types';
 import { BookMap, unitsPerMinute } from './progress';
 import { SessionTracker, type Turn } from './session';
 import { preloadPdf } from './pdf';
-import { bookStyles, layoutKey, settings, type ReaderSettings, type ThemeColors } from './settings.svelte';
+import { bookStyles, settings, styleKey, type ReaderSettings, type SettingsTab, type ThemeColors } from './settings.svelte';
 
 /** Позиция сохраняется, когда чтение замерло на это время (и при закрытии окна). */
 const SAVE_DELAY_MS = 400;
@@ -77,7 +77,13 @@ class ReaderState {
   canGoForward = $state(false);
   panel = $state<'toc' | 'bookmarks' | null>(null);
   settingsOpen = $state(false);
+  /** Открытая вкладка настроек (помнится, пока окно открыто). */
+  settingsTab = $state<SettingsTab>('text');
   fullscreen = $state(false);
+  /** Панели показаны, хотя должны прятаться (полный экран или «прятать панели»); листание прячет их. */
+  barsShown = $state(false);
+  /** Шрифты Windows для настроек; null — ещё не загружены. */
+  systemFonts = $state.raw<string[] | null>(null);
   /** Закладки на текущей странице. */
   pageBookmarks: Bookmark[] = $derived.by(() => {
     const location = this.location;
@@ -100,8 +106,8 @@ class ReaderState {
   /** Вызывается для каждого загруженного документа книги (обработчики клавиш и мыши). */
   onDocument: ((doc: Document) => void) | null = null;
   timings: Timings = { script: 0 };
-  /** Применённые настройки вёрстки (layoutKey, цвета, колонки). */
-  #applied: { key: string; colors: ThemeColors; columns: number } | null = null;
+  /** Применённые стили и вёрстка книги (styleKey и число колонок). */
+  #applied: string | null = null;
   #info: Promise<ReaderBook> | null = null;
   /** Приставка позиций: у FB2 позиция привязана к версии разметки (см. fb2_html.rs). */
   #prefix = '';
@@ -288,10 +294,12 @@ class ReaderState {
     const renderer = view?.renderer;
     if (!view || !renderer) return;
     const columns = s.columns === 2 && view.clientWidth >= s.maxWidth * WIDE_FACTOR ? 2 : 1;
+    // Анимация листания — атрибут, который читается при каждом листании: без перевёрстки.
+    renderer.toggleAttribute('animated', s.animation && !view.isFixedLayout);
     // Те же настройки повторно не применяются: это перевёрстка раздела.
-    const key = layoutKey(s);
-    if (this.#applied?.key === key && this.#applied.colors === colors && this.#applied.columns === columns) return;
-    this.#applied = { key, colors, columns };
+    const key = `${styleKey(s, colors)}|${columns}`;
+    if (this.#applied === key) return;
+    this.#applied = key;
     if (this.view?.isFixedLayout) {
       renderer.setAttribute('zoom', s.zoom);
       return;
@@ -353,12 +361,20 @@ class ReaderState {
       if (this.#intent === intent) this.#intent = null;
     }
   }
-  turnPage = (forward: boolean, distance?: number) =>
-    this.#go('turn', () => (forward ? this.view?.next(distance) : this.view?.prev(distance)));
+  turnPage = (forward: boolean, distance?: number) => {
+    this.barsShown = false;
+    return this.#go('turn', () => (forward ? this.view?.next(distance) : this.view?.prev(distance)));
+  };
   next = () => void this.turnPage(true);
   prev = () => void this.turnPage(false);
-  goLeft = () => void this.#go('turn', () => this.view?.goLeft());
-  goRight = () => void this.#go('turn', () => this.view?.goRight());
+  goLeft = () => {
+    this.barsShown = false;
+    void this.#go('turn', () => this.view?.goLeft());
+  };
+  goRight = () => {
+    this.barsShown = false;
+    void this.#go('turn', () => this.view?.goRight());
+  };
   back = () => void this.#go('jump', () => this.view?.history.back());
   forward = () => void this.#go('jump', () => this.view?.history.forward());
   goTo = (target: string) => void this.#go('jump', () => this.view?.goTo(target));
@@ -409,6 +425,16 @@ class ReaderState {
     } catch (err) {
       console.error('bookmark', err);
     }
+  }
+
+  /** Шрифты Windows — один раз, при первом открытии настроек текста. */
+  loadSystemFonts(): void {
+    if (this.systemFonts) return;
+    this.systemFonts = [];
+    readerApi
+      .systemFonts()
+      .then((fonts) => (this.systemFonts = fonts))
+      .catch((err) => console.error('system fonts', err));
   }
 
   async toggleFullscreen(): Promise<void> {

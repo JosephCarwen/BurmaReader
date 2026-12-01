@@ -17,10 +17,10 @@
   import { readerApi } from './api';
   import ReaderSettings from './ReaderSettings.svelte';
   import { applyTheme, settings } from './settings.svelte';
-
-  const clockFormat = new Intl.DateTimeFormat(t.locale, { hour: '2-digit', minute: '2-digit' });
   import { reader } from './state.svelte';
   import TocTree from './TocTree.svelte';
+
+  const clockFormat = new Intl.DateTimeFormat(t.locale, { hour: '2-digit', minute: '2-digit' });
 
   let host: HTMLDivElement;
   let hostWidth = $state(0);
@@ -47,6 +47,11 @@
   });
 
   const status = $derived(settings.values.status);
+  /** Панели прячутся: в полноэкранном режиме или по настройке. */
+  const immersive = $derived(reader.fullscreen || settings.values.autoHideBars);
+  /** Спрятанные панели видны: их показали, или открыто то, что в них (настройки, оглавление). */
+  const barsShown = $derived(reader.barsShown || reader.settingsOpen || reader.panel !== null);
+  const dim = $derived((100 - settings.values.brightness) / 100);
   const remaining = $derived(reader.remaining);
   let now = $state(new Date());
   $effect(() => {
@@ -116,7 +121,7 @@
 
 <svelte:window onkeydown={onKey} onmouseup={onMouseUp} onmousedown={closeOverlays} />
 
-<div class="reader" class:fullscreen={reader.fullscreen}>
+<div class="reader" class:immersive class:bars-shown={barsShown}>
   <header class="bar top">
     <div class="group">
       <button
@@ -176,6 +181,9 @@
   <main class="body">
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (клавиши обрабатываются на уровне окна) -->
     <div class="book" bind:this={host} bind:clientWidth={hostWidth} onwheel={onWheel} onclick={onViewClick}></div>
+    {#if dim > 0}
+      <div class="dim" style:opacity={dim}></div>
+    {/if}
     {#if reader.error}
       <div class="message">
         <h2>{t.reader.openFailed}</h2>
@@ -454,16 +462,25 @@
     text-align: right;
   }
 
-  /* В полноэкранном режиме панели прячутся и появляются при наведении у края. */
-  .fullscreen {
+  /* Яркость страницы: затемнение поверх книги (панели и оглавление — над ним). */
+  .dim {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    background: #000;
+    pointer-events: none;
+  }
+
+  /* Полный экран или «прятать панели»: панели поверх книги, видны при наведении у края. */
+  .immersive {
     grid-template-rows: minmax(0, 1fr);
   }
 
-  .fullscreen .body {
+  .immersive .body {
     grid-row: 1;
   }
 
-  .fullscreen .bar {
+  .immersive .bar {
     position: absolute;
     left: 0;
     right: 0;
@@ -471,16 +488,17 @@
     transition: opacity 0.15s;
   }
 
-  .fullscreen .bar.top {
+  .immersive .bar.top {
     top: 0;
   }
 
-  .fullscreen .bar.bottom {
+  .immersive .bar.bottom {
     bottom: 0;
   }
 
-  .fullscreen .bar:hover,
-  .fullscreen .bar:focus-within {
+  .immersive .bar:hover,
+  .immersive .bar:focus-within,
+  .immersive.bars-shown .bar {
     opacity: 1;
   }
 </style>

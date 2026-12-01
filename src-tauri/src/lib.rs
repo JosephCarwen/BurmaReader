@@ -7,6 +7,7 @@ mod commands;
 mod config;
 pub mod covers;
 pub mod error;
+mod fonts;
 pub mod formats;
 pub mod import;
 pub mod jobs;
@@ -83,6 +84,7 @@ pub fn run() {
             reader::reader_book,
             reader::save_reading_progress,
             reader::save_reading_session,
+            reader::system_fonts,
             commands::reading_stats,
             reader::add_bookmark,
             reader::remove_bookmark,

@@ -9,9 +9,9 @@ import { formatNumber, pluralize } from './format';
 const locale = 'ru';
 const num = (n: number) => formatNumber(locale, n);
 const books = (n: number) => pluralize(locale, n, { one: 'книга', few: 'книги', many: 'книг', other: 'книги' });
-/** «у 1 книги», «у 3 книг». */
 const sessionsWord = (n: number) =>
   pluralize(locale, n, { one: 'сессия', few: 'сессии', many: 'сессий', other: 'сессии' });
+/** «у 1 книги», «у 3 книг». */
 const booksGenitive = (n: number) => pluralize(locale, n, { one: 'книги', few: 'книг', many: 'книг', other: 'книги' });
 const percentFormat = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 });
 
@@ -337,6 +337,33 @@ export const ru = {
       themeLight: 'Светлая',
       themeSepia: 'Сепия',
       themeDark: 'Тёмная',
+      themeGreen: 'Зелёная',
+      themeBlack: 'Чёрная',
+      themeCustom: 'Своя',
+      tabs: { text: 'Текст', page: 'Страница', colors: 'Цвета', controls: 'Управление' } as Record<string, string>,
+      background: 'Фон',
+      textColor: 'Текст',
+      linkColor: 'Ссылки',
+      contrast: (ratio: string) => `Контраст ${ratio}:1`,
+      lowContrast: 'текст будет плохо виден',
+      brightness: 'Яркость страницы',
+      fontsMain: 'Основные',
+      fontsAll: 'Все шрифты Windows',
+      weight: 'Толщина букв',
+      weightHint: 'Делает буквы толще любого шрифта — для бледных шрифтов и ярких экранов',
+      weightNormal: 'обычная',
+      thinner: 'Тоньше',
+      thicker: 'Толще',
+      indent: 'Отступ абзаца',
+      spacing: 'Между абзацами',
+      asInBook: 'Как в книге',
+      noIndent: 'Без отступа',
+      noSpacing: 'Без интервала',
+      em: (value: string) => `${value} em`,
+      animation: 'Анимация листания',
+      autoHideBars: 'Прятать панели во время чтения',
+      autoHideBarsHint: 'Панели появляются, если навести мышь на верхний или нижний край окна',
+      resetHint: 'Вернуть настройки этой вкладки по умолчанию',
       font: 'Шрифт',
       fontBook: 'Как в книге',
       fontSize: 'Размер шрифта',

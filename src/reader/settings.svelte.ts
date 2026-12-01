@@ -1,7 +1,15 @@
 /** Настройки читалки: общие для всех книг, хранятся в localStorage (видны всем окнам читалки). */
 
-export type ReaderTheme = 'light' | 'sepia' | 'dark';
+export type ReaderTheme = 'light' | 'sepia' | 'green' | 'dark' | 'black' | 'custom';
 export type ThemeChoice = ReaderTheme | 'auto';
+export const THEME_CHOICES: readonly ThemeChoice[] = ['auto', 'light', 'sepia', 'green', 'dark', 'black', 'custom'];
+
+/** Цвета темы «Своя», #rrggbb. */
+export interface CustomColors {
+  background: string;
+  text: string;
+  link: string;
+}
 
 /** Что показывать в нижней строке. */
 export interface StatusItems {
@@ -18,11 +26,20 @@ export const STATUS_ITEMS = ['chapter', 'slider', 'position', 'chapterTime', 'bo
 export interface ReaderSettings {
   /** auto — как тема программы (светлая или тёмная). */
   theme: ThemeChoice;
+  custom: CustomColors;
+  /** Яркость страницы, %: меньше 100 — страница затемняется. */
+  brightness: number;
   /** Пустая строка — шрифты книги. */
   font: string;
   /** Базовый размер шрифта, px. */
   fontSize: number;
   lineHeight: number;
+  /** Толщина букв: 0 — как в шрифте, каждый шаг — обводка букв в WEIGHT_STEP em. */
+  weight: number;
+  /** Отступ первой строки абзаца, em; null — как в книге. */
+  indent: number | null;
+  /** Расстояние между абзацами, em; null — как в книге. */
+  spacing: number | null;
   justify: boolean;
   hyphenate: boolean;
   /** Поля по бокам и между колонками, % ширины. */
@@ -34,6 +51,10 @@ export interface ReaderSettings {
   /** 2 — две колонки, если окно достаточно широкое. */
   columns: 1 | 2;
   flow: 'paginated' | 'scrolled';
+  /** Страница сдвигается при листании (300 мс). */
+  animation: boolean;
+  /** Панели прячутся, пока читаешь, и появляются у края окна. */
+  autoHideBars: boolean;
   /** Масштаб страниц PDF. */
   zoom: 'fit-page' | 'fit-width';
   status: StatusItems;
@@ -41,9 +62,14 @@ export interface ReaderSettings {
 
 export const DEFAULTS: ReaderSettings = {
   theme: 'auto',
+  custom: { background: '#f6f1e7', text: '#262626', link: '#2f6fd6' },
+  brightness: 100,
   font: '',
   fontSize: 19,
   lineHeight: 1.5,
+  weight: 0,
+  indent: null,
+  spacing: null,
   justify: true,
   hyphenate: true,
   margin: 6,
@@ -51,6 +77,8 @@ export const DEFAULTS: ReaderSettings = {
   maxWidth: 760,
   columns: 2,
   flow: 'paginated',
+  animation: false,
+  autoHideBars: false,
   zoom: 'fit-page',
   status: { chapter: true, slider: true, position: true, chapterTime: true, bookTime: true, clock: false },
 };
@@ -58,29 +86,70 @@ export const DEFAULTS: ReaderSettings = {
 export const LIMITS = {
   fontSize: { min: 10, max: 48, step: 1 },
   lineHeight: { min: 1, max: 2.4, step: 0.1 },
+  weight: { min: 0, max: 4, step: 1 },
   margin: { min: 0, max: 20, step: 1 },
   marginY: { min: 8, max: 120, step: 4 },
   maxWidth: { min: 400, max: 1600, step: 20 },
+  brightness: { min: 30, max: 100, step: 5 },
 } as const;
 
-/** Шрифты Windows с кириллицей; первый — шрифты из книги. */
-export const FONTS = ['', 'Georgia', 'Cambria', 'Constantia', 'Palatino Linotype', 'Times New Roman', 'Segoe UI', 'Calibri', 'Verdana', 'Arial'];
+/** Отступы абзацев и расстояния между абзацами на выбор, em. */
+export const INDENTS = [0, 0.5, 1, 1.5, 2, 3];
+export const SPACINGS = [0, 0.25, 0.5, 0.75, 1, 1.5];
+/** Обводка букв на шаг толщины, em (0,23 px при шрифте 19 px). */
+const WEIGHT_STEP = 0.012;
+
+/** Шрифты Windows с кириллицей — в начале списка; остальные шрифты системы — после них. */
+export const FONTS = ['Georgia', 'Cambria', 'Constantia', 'Palatino Linotype', 'Times New Roman', 'Segoe UI', 'Calibri', 'Verdana', 'Arial'];
+
+/** Вкладки настроек и их поля (кнопка «Сбросить» сбрасывает вкладку). */
+export type SettingsTab = 'text' | 'page' | 'colors';
+export const TAB_FIELDS: Record<SettingsTab, readonly (keyof ReaderSettings)[]> = {
+  text: ['font', 'fontSize', 'lineHeight', 'weight', 'indent', 'spacing', 'justify', 'hyphenate'],
+  page: ['margin', 'marginY', 'maxWidth', 'columns', 'flow', 'animation', 'autoHideBars', 'zoom', 'status'],
+  colors: ['theme', 'custom', 'brightness'],
+};
 
 export interface ThemeColors {
   background: string;
   text: string;
   link: string;
   dark: boolean;
+  /** Цвета книги остаются (светлая тема); в остальных темах текст — цвета темы. */
+  bookColors: boolean;
 }
 
-export const THEMES: Record<ReaderTheme, ThemeColors> = {
-  light: { background: '#ffffff', text: '#1f1f1f', link: '#2f6fd6', dark: false },
-  sepia: { background: '#f4ecd8', text: '#4b3a2a', link: '#8a4f1c', dark: false },
-  dark: { background: '#1b1c1f', text: '#d6d6d6', link: '#78adff', dark: true },
+export const THEMES: Record<Exclude<ReaderTheme, 'custom'>, ThemeColors> = {
+  light: { background: '#ffffff', text: '#1f1f1f', link: '#2f6fd6', dark: false, bookColors: true },
+  sepia: { background: '#f4ecd8', text: '#4b3a2a', link: '#8a4f1c', dark: false, bookColors: false },
+  green: { background: '#d7e9d3', text: '#1e2d21', link: '#1f6b3a', dark: false, bookColors: false },
+  dark: { background: '#1b1c1f', text: '#d6d6d6', link: '#78adff', dark: true, bookColors: false },
+  black: { background: '#000000', text: '#b5b5b5', link: '#6fa4f5', dark: true, bookColors: false },
 };
+
+/** Относительная яркость цвета #rrggbb (WCAG 2). */
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** Контраст двух цветов по WCAG 2: от 1 до 21. */
+export function contrast(a: string, b: string): number {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+/** Тема «Своя»: тёмная, если фон тёмный (интерфейс окна — в тёмных цветах). */
+export function customTheme(colors: CustomColors): ThemeColors {
+  return { ...colors, dark: luminance(colors.background) < 0.18, bookColors: false };
+}
 
 const STORAGE_KEY = 'burma.reader';
 const APP_THEME_KEY = 'burma.theme';
+const HEX = /^#[0-9a-f]{6}$/i;
 const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
 
 const clamp = (value: unknown, { min, max }: { min: number; max: number }, fallback: number) =>
@@ -96,21 +165,40 @@ function load(): ReaderSettings {
   }
   const pick = <T,>(value: unknown, allowed: readonly T[], fallback: T): T =>
     allowed.includes(value as T) ? (value as T) : fallback;
+  const bool = (value: unknown, fallback: boolean) => (typeof value === 'boolean' ? value : fallback);
+  const optional = (value: unknown, allowed: readonly number[], fallback: number | null) =>
+    value === null ? null : pick<number | null>(value, allowed, fallback);
   return {
-    theme: pick(saved.theme, ['auto', 'light', 'sepia', 'dark'] as const, DEFAULTS.theme),
+    theme: pick(saved.theme, THEME_CHOICES, DEFAULTS.theme),
+    custom: loadCustom(saved.custom),
+    brightness: clamp(saved.brightness, LIMITS.brightness, DEFAULTS.brightness),
     font: typeof saved.font === 'string' && saved.font.length < 100 ? saved.font : DEFAULTS.font,
     fontSize: clamp(saved.fontSize, LIMITS.fontSize, DEFAULTS.fontSize),
     lineHeight: clamp(saved.lineHeight, LIMITS.lineHeight, DEFAULTS.lineHeight),
-    justify: typeof saved.justify === 'boolean' ? saved.justify : DEFAULTS.justify,
-    hyphenate: typeof saved.hyphenate === 'boolean' ? saved.hyphenate : DEFAULTS.hyphenate,
+    weight: Math.round(clamp(saved.weight, LIMITS.weight, DEFAULTS.weight)),
+    indent: optional(saved.indent, INDENTS, DEFAULTS.indent),
+    spacing: optional(saved.spacing, SPACINGS, DEFAULTS.spacing),
+    justify: bool(saved.justify, DEFAULTS.justify),
+    hyphenate: bool(saved.hyphenate, DEFAULTS.hyphenate),
     margin: clamp(saved.margin, LIMITS.margin, DEFAULTS.margin),
     marginY: clamp(saved.marginY, LIMITS.marginY, DEFAULTS.marginY),
     maxWidth: clamp(saved.maxWidth, LIMITS.maxWidth, DEFAULTS.maxWidth),
     columns: pick(saved.columns, [1, 2] as const, DEFAULTS.columns),
     flow: pick(saved.flow, ['paginated', 'scrolled'] as const, DEFAULTS.flow),
+    animation: bool(saved.animation, DEFAULTS.animation),
+    autoHideBars: bool(saved.autoHideBars, DEFAULTS.autoHideBars),
     zoom: pick(saved.zoom, ['fit-page', 'fit-width'] as const, DEFAULTS.zoom),
     status: loadStatus(saved.status),
   };
+}
+
+function loadCustom(value: unknown): CustomColors {
+  const saved = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const color = (key: keyof CustomColors) => {
+    const v = saved[key];
+    return typeof v === 'string' && HEX.test(v) ? v.toLowerCase() : DEFAULTS.custom[key];
+  };
+  return { background: color('background'), text: color('text'), link: color('link') };
 }
 
 function loadStatus(value: unknown): StatusItems {
@@ -130,7 +218,7 @@ class SettingsState {
   #appDark = $state(appIsDark());
   /** Тема с учётом «как в программе». */
   theme: ReaderTheme = $derived(this.values.theme === 'auto' ? (this.#appDark ? 'dark' : 'light') : this.values.theme);
-  colors: ThemeColors = $derived(THEMES[this.theme]);
+  colors: ThemeColors = $derived(this.theme === 'custom' ? customTheme(this.values.custom) : THEMES[this.theme]);
 
   constructor() {
     systemDark.addEventListener('change', () => (this.#appDark = appIsDark()));
@@ -146,14 +234,17 @@ class SettingsState {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(this.values));
   }
 
-  reset(): void {
-    this.set({ ...DEFAULTS });
+  /** Сбрасывает поля (по умолчанию — все). */
+  reset(fields: readonly (keyof ReaderSettings)[] = Object.keys(DEFAULTS) as (keyof ReaderSettings)[]): void {
+    const patch: Record<string, unknown> = {};
+    for (const field of fields) patch[field] = structuredClone(DEFAULTS[field]);
+    this.set(patch as Partial<ReaderSettings>);
   }
 }
 
 export const settings = new SettingsState();
 
-/** Тема окна: светлые или тёмные цвета интерфейса, своя палитра для сепии, фон книги. */
+/** Тема окна: светлые или тёмные цвета интерфейса, своя палитра у сепии и других тем, фон книги. */
 export function applyTheme(): void {
   const root = document.documentElement;
   root.dataset.theme = settings.colors.dark ? 'dark' : 'light';
@@ -161,10 +252,26 @@ export function applyTheme(): void {
   root.style.setProperty('--book-bg', settings.colors.background);
 }
 
-/** Настройки, от которых зависит вёрстка книги (нижняя строка и управление — нет). */
-export function layoutKey(s: ReaderSettings): string {
-  const { status: _status, ...layout } = s;
-  return JSON.stringify(layout);
+/** Поля, от которых зависят стили и вёрстка книги (остальные меняются без перевёрстки). */
+const STYLE_FIELDS = [
+  'font',
+  'fontSize',
+  'lineHeight',
+  'weight',
+  'indent',
+  'spacing',
+  'justify',
+  'hyphenate',
+  'margin',
+  'marginY',
+  'maxWidth',
+  'columns',
+  'flow',
+  'zoom',
+] as const satisfies readonly (keyof ReaderSettings)[];
+
+export function styleKey(s: ReaderSettings, colors: ThemeColors): string {
+  return JSON.stringify([STYLE_FIELDS.map((field) => s[field]), colors]);
 }
 
 /**
@@ -186,6 +293,7 @@ html {
 }
 body { background: none !important; }
 ${font ? `body, body *:not(code, pre, kbd, samp, tt, code *, pre *) { font-family: ${font} !important; }` : ''}
+${s.weight > 0 ? `body { -webkit-text-stroke: ${(s.weight * WEIGHT_STEP).toFixed(3)}em currentColor; }` : ''}
 body, p, li, blockquote, dd, div { line-height: ${s.lineHeight} !important; }
 p, li, blockquote, dd {
   text-align: ${s.justify ? 'justify' : 'start'};
@@ -194,6 +302,8 @@ p, li, blockquote, dd {
   widows: 2;
   orphans: 2;
 }
+${s.indent !== null ? `p { text-indent: ${s.indent}em !important; }` : ''}
+${s.spacing !== null ? `p { margin-block: 0 ${s.spacing}em !important; }` : ''}
 [align="left"] { text-align: left; }
 [align="right"] { text-align: right; }
 [align="center"] { text-align: center; }
@@ -203,7 +313,7 @@ a:any-link, a:any-link * { color: ${colors.link} !important; }
 aside[epub|type~="endnote"], aside[epub|type~="footnote"], aside[epub|type~="note"], aside[epub|type~="rearnote"] {
   display: none;
 }
-${colors === THEMES.light ? '' : `body :not(a, a *, img, svg, svg *) { color: inherit !important; background-color: transparent !important; }`}
+${colors.bookColors ? '' : `body :not(a, a *, img, svg, svg *) { color: inherit !important; background-color: transparent !important; }`}
 `;
   return [before, after];
 }

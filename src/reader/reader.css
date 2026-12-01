@@ -1,4 +1,4 @@
-/* Окно читалки: общие стили программы (app.css) плюс палитра сепии. */
+/* Окно читалки: общие стили программы (app.css) плюс палитры тем «Сепия», «Зелёная» и «Чёрная». */
 #reader {
   height: 100%;
 }
@@ -22,4 +22,36 @@
   --selected-text: #2e2218;
   --chip-bg: #e6d9ba;
   --shadow: 0 8px 28px rgb(60 40 10 / 0.22);
+}
+
+:root[data-reader-theme='green'] {
+  --bg: #c9dfc5;
+  --panel: #d0e5cc;
+  --surface: #e3f0e0;
+  --surface-alt: #d9ead5;
+  --header-bg: #c9dfc5;
+  --border: #b2cdae;
+  --border-strong: #97b892;
+  --text: #1e2d21;
+  --text-muted: #4d6450;
+  --accent: #2b6a3c;
+  --accent-hover: #225731;
+  --accent-text: #f4fbf3;
+  --hover: rgb(20 60 30 / 0.07);
+  --pressed: rgb(20 60 30 / 0.12);
+  --selected: #b8d5b3;
+  --selected-text: #13201a;
+  --chip-bg: #c3dbbe;
+  --shadow: 0 8px 28px rgb(10 40 20 / 0.22);
+}
+
+/* Чёрная: тёмная тема программы на чёрном фоне. */
+:root[data-reader-theme='black'] {
+  --bg: #000000;
+  --panel: #0c0c0d;
+  --surface: #121214;
+  --surface-alt: #161618;
+  --header-bg: #000000;
+  --border: #242529;
+  --border-strong: #33353a;
 }

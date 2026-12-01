@@ -458,3 +458,11 @@ fn epoch_ms() -> f64 {
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
 }
+
+/// Семейства шрифтов Windows для настроек читалки (DirectWrite; в пуле потоков, не в потоке окна).
+#[tauri::command]
+pub async fn system_fonts() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(crate::fonts::system_families)
+        .await
+        .unwrap_or_default()
+}

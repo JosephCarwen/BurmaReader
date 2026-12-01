@@ -135,4 +135,6 @@ export const readerApi = {
   addBookmark: (ref: BookRef, bookmark: NewBookmark) => invoke<Bookmark>('add_bookmark', { ...ref, bookmark }),
   removeBookmark: (library: string, bookmark: number) => invoke<void>('remove_bookmark', { library, bookmark }),
   saveSession: (ref: BookRef, session: SessionData) => invoke<number>('save_reading_session', { ...ref, session }),
+  /** Семейства шрифтов Windows по алфавиту. */
+  systemFonts: () => invoke<string[]>('system_fonts'),
 };
