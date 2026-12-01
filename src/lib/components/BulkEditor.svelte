@@ -69,8 +69,8 @@
     }
     busy = true;
     try {
-      const result = await api.updateBooks(ids, c);
-      if (result.notMoved > 0) ui.notify(t.editor.notMoved(result.notMoved), 6000);
+      // Изменение идёт фоновым заданием: ход работы — в строке состояния, итог — сообщением.
+      await api.updateBooks(ids, c);
       dialog.close();
     } catch (err) {
       error = errorText(err);

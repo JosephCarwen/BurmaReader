@@ -9,11 +9,13 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::config::{self, Settings};
 use crate::error::{Error, Result};
 use crate::import::{self, Observer, Progress, Summary};
+use crate::jobs::{JobInfo, Jobs, Reporter};
 use crate::library::Library;
 
 pub const EVENT_IMPORT_PROGRESS: &str = "import-progress";
 pub const EVENT_IMPORT_FINISHED: &str = "import-finished";
 pub const EVENT_LIBRARY_CHANGED: &str = "library-changed";
+pub const EVENT_JOB: &str = "job";
 
 /// Переопределение папки библиотеки (для замеров и тестов); в настройки не сохраняется.
 const LIBRARY_DIR_ENV: &str = "BURMA_LIBRARY_DIR";
@@ -36,6 +38,20 @@ pub struct AppState {
     slot: Mutex<Slot>,
     opened: Condvar,
     pub import: ImportManager,
+    pub jobs: Arc<Jobs>,
+}
+
+/// Задания сообщают о себе событиями окну.
+pub struct EventReporter(pub AppHandle);
+
+impl Reporter for EventReporter {
+    fn update(&self, info: &JobInfo) {
+        let _ = self.0.emit(EVENT_JOB, info);
+    }
+
+    fn library_changed(&self) {
+        let _ = self.0.emit(EVENT_LIBRARY_CHANGED, ());
+    }
 }
 
 impl AppState {
@@ -59,6 +75,7 @@ impl AppState {
             slot: Mutex::new(Slot::Opening),
             opened: Condvar::new(),
             import: ImportManager::default(),
+            jobs: Arc::default(),
         })
     }
 
@@ -114,6 +131,9 @@ impl AppState {
     pub fn switch_library(&self, path: &Path) -> Result<Arc<Library>> {
         if self.import.is_running() {
             return Err(Error::ImportRunning);
+        }
+        if self.jobs.busy() {
+            return Err(Error::JobsRunning);
         }
         let lib = Arc::new(Library::open(path, &self.cache_root)?);
         self.update_settings(|s| s.library_path = Some(path.to_path_buf()))?;

@@ -4,6 +4,7 @@ import App from './App.svelte';
 import { isTauri, notifyReady } from './lib/native';
 import { filters } from './lib/state/filters.svelte';
 import { importer } from './lib/state/importer.svelte';
+import { jobs } from './lib/state/jobs.svelte';
 import { library } from './lib/state/library.svelte';
 import { initSync } from './lib/state/sync';
 import { theme } from './lib/state/theme.svelte';
@@ -33,6 +34,7 @@ const preload = isTauri
 if (isTauri) {
   void initSync();
   void importer.init();
+  void jobs.init();
 }
 
 const app = mount(App, { target: document.getElementById('app')! });

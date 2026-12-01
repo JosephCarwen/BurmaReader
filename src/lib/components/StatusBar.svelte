@@ -9,6 +9,7 @@
   import X from '@lucide/svelte/icons/x';
   import { t } from '../i18n';
   import { importer } from '../state/importer.svelte';
+  import { jobs, jobTitle } from '../state/jobs.svelte';
   import { layout } from '../state/layout.svelte';
   import { library } from '../state/library.svelte';
   import { theme } from '../state/theme.svelte';
@@ -17,6 +18,8 @@
   const progress = $derived(importer.progress);
   const percent = $derived(progress && progress.total > 0 ? (progress.processed / progress.total) * 100 : 0);
   const failedCount = $derived(importer.last?.errors.length ?? 0);
+  const job = $derived(jobs.running ?? jobs.active[0] ?? null);
+  const jobPercent = $derived(job && job.total > 0 ? (job.done / job.total) * 100 : 0);
 </script>
 
 <footer class="statusbar">
@@ -41,6 +44,19 @@
       <TriangleAlert size={14} />
       <span>{t.import.errorsButton(failedCount)}</span>
     </button>
+  {/if}
+
+  {#if job}
+    <div class="import" role="status">
+      <span>{t.jobs.progress(jobTitle(job), job.done, job.total)}</span>
+      <div class="bar" aria-hidden="true"><div class="fill" style:width="{jobPercent}%"></div></div>
+      {#if jobs.active.length > 1}
+        <span class="queued">{t.jobs.queued(jobs.active.length - 1)}</span>
+      {/if}
+      <button class="icon-button" title={t.jobs.cancel} aria-label={t.jobs.cancel} onclick={() => jobs.cancel(job.id)}>
+        <X size={14} />
+      </button>
+    </div>
   {/if}
 
   <div class="spacer"></div>
@@ -133,6 +149,10 @@
     height: 100%;
     background: var(--accent);
     transition: width 0.15s linear;
+  }
+
+  .queued {
+    color: var(--text-muted);
   }
 
   .errors {

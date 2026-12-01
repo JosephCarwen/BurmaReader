@@ -7,6 +7,7 @@ pub mod covers;
 pub mod error;
 pub mod formats;
 pub mod import;
+pub mod jobs;
 pub mod library;
 mod memory;
 #[cfg(windows)]
@@ -42,6 +43,8 @@ pub fn run() {
             commands::delete_books,
             commands::update_book,
             commands::update_books,
+            commands::jobs,
+            commands::cancel_job,
             commands::set_cover,
             commands::remove_cover,
             commands::switch_library,

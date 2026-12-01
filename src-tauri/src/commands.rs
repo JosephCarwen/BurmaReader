@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -9,8 +10,9 @@ use tauri::{AppHandle, Emitter, State};
 use crate::error::{Error, Result};
 use crate::library::edit::{self, BookChanges, BulkChanges, EditResult};
 use crate::library::queries::{self, BookDetails, BookPage, Cursor, FilterCategory, Sort};
+use crate::jobs::{Job, JobInfo};
 use crate::library::{Library, now, now_ms, write};
-use crate::state::{AppState, EVENT_LIBRARY_CHANGED};
+use crate::state::{AppState, EVENT_LIBRARY_CHANGED, EventReporter};
 
 const MAX_PAGE: u32 = 1000;
 
@@ -179,17 +181,48 @@ pub async fn update_book(
     .await
 }
 
+/// Ставит задание в очередь фоновых заданий; возвращает его номер.
+fn submit_job<T: Serialize>(
+    app: &AppHandle,
+    state: &AppState,
+    kind: &'static str,
+    work: impl FnOnce(&Library, &Job) -> Result<T> + Send + 'static,
+) -> Result<u64> {
+    let lib = state.library()?;
+    state.jobs.submit(
+        Arc::new(EventReporter(app.clone())),
+        kind,
+        Box::new(move |job| {
+            let result = work(&lib, job)?;
+            serde_json::to_value(result).map_err(|e| Error::Other(e.to_string()))
+        }),
+    )
+}
+
 #[tauri::command]
-pub async fn update_books(
+pub fn jobs(state: State<'_, AppState>) -> Vec<JobInfo> {
+    state.jobs.list()
+}
+
+#[tauri::command]
+pub fn cancel_job(state: State<'_, AppState>, id: u64) {
+    state.jobs.cancel(id);
+}
+
+/// Изменение нескольких книг — фоновым заданием (итог — EditResult).
+#[tauri::command]
+pub fn update_books(
     app: AppHandle,
     state: State<'_, AppState>,
     ids: Vec<i64>,
     changes: BulkChanges,
-) -> Result<EditResult> {
-    write_in_background(&app, &state, move |lib| {
-        edit::update_books(&mut lib.connect()?, lib, &ids, changes, now())
+) -> Result<u64> {
+    submit_job(&app, &state, "bulkEdit", move |lib, job| {
+        edit::update_books(&mut lib.connect()?, lib, &ids, changes, now(), &mut |done, total| {
+            job.library_changed();
+            job.progress(done, total)
+        })
     })
-    .await
 }
 
 /// Обложка из файла картинки; возвращает новую версию обложки.

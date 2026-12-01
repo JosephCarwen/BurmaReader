@@ -79,9 +79,18 @@ pub struct BulkChanges {
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditResult {
+    /// Сколько книг изменено.
+    pub changed: usize,
     /// Сколько книг не удалось переименовать на диске (файлы заняты другой программой).
     pub not_moved: usize,
 }
+
+/// Книг в одной транзакции массового изменения: между пачками может писать и интерфейс,
+/// а отмена оставляет уже записанное.
+pub const BATCH: usize = 100;
+
+/// Ход массовой операции: `tick(done, total)` после каждой пачки; ошибка (отмена) её останавливает.
+pub type Tick<'a> = &'a mut dyn FnMut(u64, u64) -> Result<()>;
 
 fn invalid(field: &str) -> Error {
     Error::InvalidInput(field.to_string())
@@ -225,7 +234,10 @@ pub fn update_book(
     let changes = changes.cleaned()?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     apply(&tx, id, &changes, now)?;
-    let mut result = EditResult::default();
+    let mut result = EditResult {
+        changed: 1,
+        ..EditResult::default()
+    };
     let mut moves = Vec::new();
     if changes.touches_path() {
         relocate(&tx, lib, id, &mut moves, &mut result)?;
@@ -235,33 +247,45 @@ pub fn update_book(
     Ok(result)
 }
 
-/// Изменяет несколько книг; номера в серии идут в порядке `ids`.
+/// Изменяет несколько книг пачками по BATCH; номера в серии идут в порядке `ids`.
 pub fn update_books(
     conn: &mut Connection,
     lib: &Library,
     ids: &[i64],
     changes: BulkChanges,
     now: i64,
+    tick: Tick<'_>,
 ) -> Result<EditResult> {
     let changes = changes.cleaned()?;
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut result = EditResult::default();
-    let mut moves = Vec::new();
-    for (position, &id) in ids.iter().enumerate() {
-        let tags = book_strings(&tx, BOOK_TAGS, id)?;
-        let book = changes.for_book(position, tags);
-        match apply(&tx, id, &book, now) {
-            // Книгу успели удалить — пропускаем.
-            Err(Error::NotFound) => continue,
-            other => other?,
+    let total = ids.len() as u64;
+    let mut stopped = Ok(());
+    for (batch, chunk) in ids.chunks(BATCH).enumerate() {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut moves = Vec::new();
+        for (offset, &id) in chunk.iter().enumerate() {
+            let tags = book_strings(&tx, BOOK_TAGS, id)?;
+            let book = changes.for_book(batch * BATCH + offset, tags);
+            match apply(&tx, id, &book, now) {
+                // Книгу успели удалить — пропускаем.
+                Err(Error::NotFound) => continue,
+                other => other?,
+            }
+            result.changed += 1;
+            if book.touches_path() {
+                relocate(&tx, lib, id, &mut moves, &mut result)?;
+            }
         }
-        if book.touches_path() {
-            relocate(&tx, lib, id, &mut moves, &mut result)?;
+        finish(tx, lib, &moves)?;
+        let done = ((batch + 1) * BATCH).min(ids.len()) as u64;
+        if let Err(e) = tick(done, total) {
+            stopped = Err(e);
+            break;
         }
     }
-    remove_orphans(&tx)?;
-    finish(tx, lib, &moves)?;
-    Ok(result)
+    // Авторы, теги и серии без книг — одним проходом в конце (и после отмены).
+    remove_orphans(conn)?;
+    stopped.map(|()| result)
 }
 
 /// Фиксирует транзакцию; если не вышло — возвращает файлы на прежние места.

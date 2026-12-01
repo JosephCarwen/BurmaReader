@@ -31,6 +31,10 @@ pub enum Error {
     LibraryUnavailable(String),
     #[error("an import is already running")]
     ImportRunning,
+    #[error("background jobs are running")]
+    JobsRunning,
+    #[error("cancelled")]
+    Cancelled,
     #[error("not found")]
     NotFound,
     #[error("invalid value: {0}")]
@@ -52,6 +56,8 @@ impl Error {
             Self::LibraryTooNew => "library_too_new",
             Self::LibraryUnavailable(_) => "library_unavailable",
             Self::ImportRunning => "import_running",
+            Self::JobsRunning => "jobs_running",
+            Self::Cancelled => "cancelled",
             Self::NotFound => "not_found",
             Self::InvalidInput(_) => "invalid_input",
             Self::Other(_) => "other",

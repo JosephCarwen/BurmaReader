@@ -152,8 +152,24 @@ export interface BulkChanges {
 }
 
 export interface EditResult {
+  /** Сколько книг изменено. */
+  changed: number;
   /** Сколько книг не удалось переименовать на диске (файлы заняты другой программой). */
   notMoved: number;
+}
+
+export type JobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+
+/** Фоновое задание (src-tauri/src/jobs.rs). */
+export interface JobInfo {
+  id: number;
+  /** Вид задания: по нему выбирается подпись и разбирается result. */
+  kind: string;
+  state: JobState;
+  done: number;
+  total: number;
+  error: ApiError | null;
+  result: unknown;
 }
 
 export interface UiStats {
@@ -185,7 +201,10 @@ export const api = {
   deleteBooks: (ids: number[]) => invoke<DeleteResult>('delete_books', { ids }),
   switchLibrary: (path: string) => invoke<LibraryInfo>('switch_library', { path }),
   updateBook: (id: number, changes: BookChanges) => invoke<EditResult>('update_book', { id, changes }),
-  updateBooks: (ids: number[], changes: BulkChanges) => invoke<EditResult>('update_books', { ids, changes }),
+  /** Ставит изменение книг в очередь фоновых заданий; возвращает номер задания (итог — EditResult). */
+  updateBooks: (ids: number[], changes: BulkChanges) => invoke<number>('update_books', { ids, changes }),
+  jobs: () => invoke<JobInfo[]>('jobs'),
+  cancelJob: (id: number) => invoke<void>('cancel_job', { id }),
   /** Ставит обложку из файла картинки; возвращает новую версию обложки. */
   setCover: (id: number, path: string) => invoke<number>('set_cover', { id, path }),
   removeCover: (id: number) => invoke<void>('remove_cover', { id }),
@@ -201,6 +220,7 @@ export const events = {
     listen<ImportProgress>('import-progress', (e) => cb(e.payload)),
   onImportFinished: (cb: (f: ImportFinished) => void): Promise<UnlistenFn> =>
     listen<ImportFinished>('import-finished', (e) => cb(e.payload)),
+  onJob: (cb: (job: JobInfo) => void): Promise<UnlistenFn> => listen<JobInfo>('job', (e) => cb(e.payload)),
 };
 
 const coverBase = navigator.userAgent.includes('Windows') ? 'http://cover.localhost' : 'cover://localhost';

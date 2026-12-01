@@ -246,6 +246,7 @@ fn bulk_edit_numbers_series_and_changes_tags() {
             ..BulkChanges::default()
         },
         now(),
+        &mut |_, _| Ok(()),
     )
     .unwrap();
     for (n, &id) in ids.iter().enumerate() {
@@ -278,6 +279,7 @@ fn bulk_edit_numbers_series_and_changes_tags() {
             ..BulkChanges::default()
         },
         now(),
+        &mut |_, _| Ok(()),
     )
     .unwrap();
     for &id in &ids {

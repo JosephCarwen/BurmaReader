@@ -112,6 +112,20 @@ export const ru = {
     dropFormats: 'EPUB, FB2, FB2.ZIP и PDF — файлы и папки',
   },
 
+  jobs: {
+    titles: {
+      bulkEdit: 'Изменение книг',
+      other: 'Задание',
+    } as Record<string, string>,
+    progress: (title: string, done: number, total: number) =>
+      total > 0 ? `${title}: ${num(done)} из ${num(total)}` : `${title}…`,
+    queued: (n: number) => `ещё ${num(n)} в очереди`,
+    cancel: 'Остановить',
+    done: (title: string) => `${title}: готово`,
+    cancelled: (title: string) => `${title}: остановлено`,
+    failed: (title: string, error: string) => `${title}: ${error}`,
+  },
+
   remove: {
     title: 'Удаление книг',
     confirm: (n: number) => `Удалить ${num(n)} ${books(n)} из библиотеки?\n\nФайлы будут перемещены в Корзину.`,
@@ -262,6 +276,7 @@ export const ru = {
     navHint: 'Изменения сохраняются при переходе',
     cancel: 'Отмена',
     save: 'Сохранить',
+    bulkDone: (n: number) => `Изменено: ${num(n)} ${books(n)}`,
     notMoved: (n: number) =>
       n === 1
         ? 'Метаданные сохранены, но файлы книги заняты другой программой: папка не переименована'
@@ -299,6 +314,8 @@ export const ru = {
     library_too_new: 'Библиотека создана более новой версией BurmaReader',
     library_unavailable: 'Библиотека недоступна',
     import_running: 'Дождитесь окончания импорта',
+    jobs_running: 'Дождитесь окончания фоновых заданий',
+    cancelled: 'Остановлено',
     not_found: 'Книга не найдена',
     invalid_input: 'Недопустимое значение',
     other: 'Что-то пошло не так',
