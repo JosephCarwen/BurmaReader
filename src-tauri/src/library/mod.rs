@@ -150,6 +150,15 @@ impl Library {
         connect(&self.db_path)
     }
 
+    /// Переносит журнал WAL в базу, не мешая читателям и писателям (PASSIVE). Сами соединения
+    /// контрольных точек не делают (wal_autocheckpoint = 0): их делает фоновый поток (crate::backup)
+    /// в паузах. Возвращает, сколько страниц ещё в журнале и сколько перенесено.
+    pub fn checkpoint(conn: &Connection) -> Result<(i64, i64)> {
+        Ok(conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| {
+            Ok((r.get(1)?, r.get(2)?))
+        })?)
+    }
+
     /// Выполняет чтение на общем соединении.
     pub fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let conn = self.reader.lock().unwrap_or_else(PoisonError::into_inner);
@@ -208,6 +217,12 @@ fn connect(path: &Path) -> Result<Connection> {
     conn.pragma_update(None, "foreign_keys", true)?;
     conn.pragma_update(None, "temp_store", "MEMORY")?;
     conn.pragma_update(None, "cache_size", CACHE_KIB)?;
+    // Контрольные точки WAL — только в фоне (Library::checkpoint из crate::backup). Обычно их
+    // делает соединение, чья запись перевалила за 1000 страниц: на HDD массовая правка 10 000
+    // книг шла 45 с вместо 4, а после неё первая же запись из интерфейса ждала бы 10 с.
+    conn.pragma_update(None, "wal_autocheckpoint", 0)?;
+    // После контрольной точки журнал обрезается до 32 МБ, а не держит размер самой большой правки.
+    conn.pragma_update(None, "journal_size_limit", 32 * 1024 * 1024)?;
     conn.set_prepared_statement_cache_capacity(64);
     Ok(conn)
 }

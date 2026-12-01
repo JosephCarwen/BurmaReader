@@ -9,6 +9,7 @@ use burmareader_lib::import::{self, Observer, Progress};
 use burmareader_lib::library::catalog::{self, Category};
 use burmareader_lib::library::check::{self, Fix};
 use burmareader_lib::library::custom::{self, ColumnDef, ColumnKind};
+use burmareader_lib::library::derived;
 use burmareader_lib::library::edit::{self, BookChanges, BulkChanges};
 use burmareader_lib::library::export::{self, ExportOptions};
 use burmareader_lib::library::files;
@@ -920,8 +921,11 @@ fn writes_metadata_opf_backups() {
     let conn = f.lib.connect().unwrap();
     // Импорт отметил все книги.
     assert_eq!(opf::pending(&conn).unwrap(), 7);
-    assert_eq!(opf::write_dirty(&conn, &f.lib, 3).unwrap(), 4);
-    assert_eq!(opf::write_dirty(&conn, &f.lib, 100).unwrap(), 0);
+    let (last, left) = opf::write_dirty(&conn, &f.lib, 0, 3).unwrap();
+    assert_eq!(left, 4);
+    let (_, left) = opf::write_dirty(&conn, &f.lib, last.unwrap(), 100).unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(opf::write_dirty(&conn, &f.lib, 0, 100).unwrap(), (None, 0));
     for id in f.ids("") {
         let d = f.details(id);
         let xml = std::fs::read_to_string(f.lib.book_dir(&d.path).join(opf::FILE_NAME)).unwrap();
@@ -954,7 +958,7 @@ fn writes_metadata_opf_backups() {
     )
     .unwrap();
     assert_eq!(opf::pending(&conn).unwrap(), 1);
-    opf::write_dirty(&conn, &f.lib, 100).unwrap();
+    opf::write_dirty(&conn, &f.lib, 0, 100).unwrap();
     let d = f.details(id);
     let xml = std::fs::read_to_string(f.lib.book_dir(&d.path).join(opf::FILE_NAME)).unwrap();
     assert!(
@@ -970,7 +974,18 @@ fn writes_metadata_opf_backups() {
     opf::mark(&conn, other).unwrap();
     burmareader_lib::library::write::delete_books(&mut f.lib.connect().unwrap(), &f.lib, &[other])
         .unwrap();
-    assert_eq!(opf::write_dirty(&conn, &f.lib, 100).unwrap(), 0);
+    assert_eq!(opf::write_dirty(&conn, &f.lib, 0, 100).unwrap().1, 0);
+
+    // Тот же текст файл не перезаписывает.
+    let path = f.lib.book_dir(&f.details(id).path).join(opf::FILE_NAME);
+    let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    opf::mark(&conn, id).unwrap();
+    assert_eq!(opf::write_dirty(&conn, &f.lib, 0, 100).unwrap().1, 0);
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+        before
+    );
 }
 
 #[test]
@@ -1157,4 +1172,30 @@ fn walk(dir: &std::path::Path) -> Vec<String> {
         }
     }
     out
+}
+
+#[test]
+fn optimizes_fulltext_index_when_marked() {
+    let f = library();
+    let conn = f.lib.connect().unwrap();
+    assert!(!derived::optimize_if_marked(&conn).unwrap());
+    let ids = f.ids("");
+    let changes: BulkChanges =
+        serde_json::from_value(serde_json::json!({ "addTags": ["сжатие индекса"] })).unwrap();
+    edit::update_books(
+        &mut f.lib.connect().unwrap(),
+        &f.lib,
+        &ids,
+        changes,
+        now(),
+        &mut |_, _| Ok(()),
+    )
+    .unwrap();
+    derived::mark_fragmented(&conn).unwrap();
+    assert!(derived::optimize_if_marked(&conn).unwrap());
+    assert!(!derived::optimize_if_marked(&conn).unwrap());
+    // Поиск после сжатия — тот же.
+    assert_eq!(f.ids("tag:\"=сжатие индекса\"").len(), ids.len());
+    assert_eq!(f.ids("сжатие").len(), ids.len());
+    assert_eq!(f.ids("капитанская").len(), 1);
 }

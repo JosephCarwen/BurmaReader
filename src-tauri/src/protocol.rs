@@ -18,6 +18,7 @@ pub fn cover<R: Runtime>(
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
+    crate::activity::touch();
     let app = ctx.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         responder.respond(respond(&app, request.uri().path()));
@@ -29,6 +30,7 @@ pub fn book<R: Runtime>(
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
+    crate::activity::touch();
     let app = ctx.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let range = request

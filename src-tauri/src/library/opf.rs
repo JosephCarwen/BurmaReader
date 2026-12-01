@@ -1,9 +1,10 @@
 //! Резервная копия метаданных в папке книги — metadata.opf, как в Calibre (OPF 2.0 с полями
 //! calibre:series, calibre:rating…). Изменённые книги отмечаются в dirty_books (derived::refresh,
-//! обложка), файлы пишет фоновый поток (crate::backup).
+//! обложка), файлы пишет фоновый поток (crate::backup), когда интерфейс ничего не просит.
 
 use std::fmt::Write as _;
 use std::fs;
+use std::path::Path;
 
 use quick_xml::escape::escape;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -30,33 +31,57 @@ pub fn pending(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("SELECT count(*) FROM dirty_books", [], |r| r.get(0))?)
 }
 
-/// Пишет metadata.opf отмеченных книг (не больше `limit`); возвращает, сколько ещё ждут.
-pub fn write_dirty(conn: &Connection, lib: &Library, limit: usize) -> Result<i64> {
+/// Пишет metadata.opf отмеченных книг с номерами больше `after` (не больше `limit` книг).
+/// Возвращает номер последней книги пачки (None — дальше отмеченных нет) и сколько книг ещё ждут.
+/// Файл с тем же текстом не перезаписывается. Файл, который не удалось записать (занят другой
+/// программой), остаётся отмеченным: его перепишет следующий проход, а очередь не стоит.
+pub fn write_dirty(
+    conn: &Connection,
+    lib: &Library,
+    after: i64,
+    limit: usize,
+) -> Result<(Option<i64>, i64)> {
     let batch: Vec<(i64, i64)> = conn
-        .prepare_cached("SELECT book_id, stamp FROM dirty_books LIMIT ?1")?
-        .query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?
+        .prepare_cached(
+            "SELECT book_id, stamp FROM dirty_books WHERE book_id > ?1 ORDER BY book_id LIMIT ?2",
+        )?
+        .query_map(
+            params![after, i64::try_from(limit).unwrap_or(i64::MAX)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?
         .collect::<rusqlite::Result<_>>()?;
+    let last = batch.last().map(|&(id, _)| id);
+    let mut done = Vec::with_capacity(batch.len());
     for (id, stamp) in batch {
         match render(conn, lib, id) {
             Ok((dir, xml)) => {
-                let dir = lib.book_dir(&dir);
-                // Папки нет — книгу переносят или её не стало: писать некуда.
-                if dir.is_dir() {
-                    let temp = dir.join(format!("{FILE_NAME}.tmp"));
-                    fs::write(&temp, xml)?;
-                    fs::rename(&temp, dir.join(FILE_NAME))?;
+                let path = lib.book_dir(&dir).join(FILE_NAME);
+                // Папки нет — книгу удалили или переносят: писать некуда.
+                let unchanged = || fs::read(&path).is_ok_and(|old| old == xml.as_bytes());
+                if path.parent().is_some_and(Path::is_dir)
+                    && !unchanged()
+                    && fs::write(&path, &xml).is_err()
+                {
+                    continue;
                 }
             }
             Err(Error::NotFound) => {}
             Err(e) => return Err(e),
         }
-        // Книгу изменили, пока писали файл, — отметка остаётся.
-        conn.prepare_cached("DELETE FROM dirty_books WHERE book_id = ?1 AND stamp = ?2")?
-            .execute(params![id, stamp])?;
+        done.push((id, stamp));
     }
-    pending(conn)
+    // Отметки снимаются одной транзакцией: по одной на книгу журнал базы рос на каждую книгу.
+    // Книгу изменили, пока писали файл (stamp вырос), — отметка остаётся.
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut delete =
+            tx.prepare_cached("DELETE FROM dirty_books WHERE book_id = ?1 AND stamp = ?2")?;
+        for (id, stamp) in &done {
+            delete.execute(params![id, stamp])?;
+        }
+    }
+    tx.commit()?;
+    Ok((last, pending(conn)?))
 }
 
 fn esc(s: &str) -> String {

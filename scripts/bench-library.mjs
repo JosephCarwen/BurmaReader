@@ -5,7 +5,10 @@
  *
  *   cargo run --release --example gen_library -- 10000 bench-data/library-10000   (один раз)
  *   npx tauri build --no-bundle
- *   npm run bench:library -- [--library bench-data/library-10000] [--repeat 5]
+ *   npm run bench:library -- [--library bench-data/library-10000] [--repeat 5] [--jobs]
+ *
+ * --jobs: в конце — массовые операции в фоне на всех книгах (тег всем книгам и удаление этого
+ * тега справочником; библиотека возвращается как была) и поиск с прокруткой во время них.
  *
  * Программа запускается на этой библиотеке (BURMA_LIBRARY_DIR; кэш миниатюр — BURMA_CACHE_DIR,
  * по умолчанию «<библиотека>-cache»), сценарии выполняются в её окне через протокол отладки
@@ -188,6 +191,50 @@ try {
   await sleep(1000);
   report.afterRestore = await b('scroll(120, 120)');
   console.log(`После разворачивания: прокрутка — кадры макс ${fixed(report.afterRestore.maxMs)} мс, пустых ${report.afterRestore.blankFrames} из ${report.afterRestore.frames}`);
+
+  // Массовые операции в фоне: задание идёт, а интерфейс ищет и прокручивает.
+  if (args.jobs) {
+    const invoke = (cmd, a = {}) =>
+      cdp.evaluate(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(a)})`);
+    const ids = await invoke('book_ids', { sort: { column: 'title', descending: false }, query: '', offset: 0, limit: report.info.total });
+    const TAG = 'замер массовых операций';
+    const massJob = async (label, start) => {
+      const started = Date.now();
+      const id = await start();
+      const searches = [];
+      let scrolled = null;
+      let job;
+      for (;;) {
+        job = (await invoke('jobs')).find((j) => j.id === id);
+        if (!job || (job.state !== 'queued' && job.state !== 'running')) break;
+        if (searches.length < 10) searches.push(await b(`search(${JSON.stringify(QUERIES[searches.length % QUERIES.length])})`));
+        else if (!scrolled) scrolled = await b('scroll(120, 120)');
+        else await sleep(100);
+      }
+      const painted = searches.map((r) => r.paintedMs);
+      const row = {
+        label,
+        seconds: (Date.now() - started) / 1000,
+        state: job?.state,
+        searches: searches.length,
+        searchMedianMs: median(painted),
+        searchMaxMs: painted.length ? Math.max(...painted) : undefined,
+        scroll: scrolled,
+      };
+      console.log(
+        `  ${label}: ${fixed(row.seconds)} с (${row.state}); поиск во время задания: медиана ${fixed(row.searchMedianMs)}, макс ${fixed(row.searchMaxMs)} мс (${row.searches})` +
+          (scrolled ? `; прокрутка: кадры макс ${fixed(scrolled.maxMs)} мс, дольше 50 мс: ${scrolled.longFrames}` : ''),
+      );
+      return row;
+    };
+    console.log(`\nМассовые операции в фоне (${ids.length} книг):`);
+    await b('resetQuery()');
+    report.jobs = [
+      await massJob('тег всем книгам', () => invoke('update_books', { ids, changes: { addTags: [TAG] } })),
+      await massJob('удаление тега справочником', () => invoke('remove_catalog_item', { category: 'tags', name: TAG })),
+    ];
+    await b('resetQuery()');
+  }
   cdp.close();
 } finally {
   await killTree(child);

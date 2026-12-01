@@ -235,6 +235,10 @@ impl ImportManager {
                     job,
                 };
                 let summary = import::run(&lib, &paths, &cancel, &mut observer);
+                // Полнотекстовый индекс сожмёт фоновый поток (crate::backup) в паузе.
+                let _ = lib
+                    .connect()
+                    .and_then(|c| crate::library::derived::mark_fragmented(&c));
                 let state = app.state::<AppState>();
                 *state
                     .import

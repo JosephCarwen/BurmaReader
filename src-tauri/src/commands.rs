@@ -12,6 +12,7 @@ use crate::jobs::{Job, JobInfo};
 use crate::library::catalog::{self, CatalogItem, Category};
 use crate::library::check::{self, BookIssue, Fix};
 use crate::library::custom::{self, ColumnDef, CustomColumn};
+use crate::library::derived;
 use crate::library::edit::{self, BookChanges, BulkChanges, EditResult};
 use crate::library::export::{self, ExportOptions};
 use crate::library::files;
@@ -79,6 +80,7 @@ pub async fn list_books(
     after: Option<Cursor>,
     with_total: bool,
 ) -> Result<BookPage> {
+    crate::activity::touch();
     let lib = state.library()?;
     let query = lib.scoped(&query);
     lib.read(|c| {
@@ -102,6 +104,7 @@ pub async fn book_ids(
     offset: u32,
     limit: u32,
 ) -> Result<Vec<i64>> {
+    crate::activity::touch();
     let lib = state.library()?;
     let query = lib.scoped(&query);
     lib.read(|c| queries::book_ids(c, sort, &query, offset, limit))
@@ -109,11 +112,13 @@ pub async fn book_ids(
 
 #[tauri::command]
 pub async fn book_details(state: State<'_, AppState>, id: i64) -> Result<BookDetails> {
+    crate::activity::touch();
     state.library()?.read(|c| queries::book_details(c, id))
 }
 
 #[tauri::command]
 pub async fn filter_tree(state: State<'_, AppState>) -> Result<Vec<FilterCategory>> {
+    crate::activity::touch();
     let lib = state.library()?;
     let scope = lib.scoped("");
     lib.read(|c| queries::filter_tree(c, &scope))
@@ -297,12 +302,18 @@ fn submit_job<T: Serialize>(
     work: impl FnOnce(&Library, &Job) -> Result<T> + Send + 'static,
 ) -> Result<u64> {
     let lib = state.library()?;
+    // Задания, которые только читают: после них индекс сжимать незачем.
+    let writes = !matches!(kind, "libraryCheck" | "export" | "exportCsv");
     state.jobs.submit(
         Arc::new(EventReporter(app.clone())),
         kind,
         Box::new(move |job| {
-            let result = work(&lib, job)?;
-            serde_json::to_value(result).map_err(|e| Error::Other(e.to_string()))
+            let result = work(&lib, job);
+            if writes {
+                // Полнотекстовый индекс сожмёт фоновый поток (crate::backup) в паузе.
+                let _ = lib.connect().and_then(|c| derived::mark_fragmented(&c));
+            }
+            serde_json::to_value(result?).map_err(|e| Error::Other(e.to_string()))
         }),
     )
 }
@@ -381,6 +392,7 @@ pub async fn catalog_items(
     state: State<'_, AppState>,
     category: Category,
 ) -> Result<Vec<CatalogItem>> {
+    crate::activity::touch();
     state.library()?.read(|c| catalog::items(c, category))
 }
 

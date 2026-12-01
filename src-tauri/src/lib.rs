@@ -1,5 +1,6 @@
 //! Ядро BurmaReader.
 
+mod activity;
 mod backup;
 pub mod book_files;
 mod commands;
