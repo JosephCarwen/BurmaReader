@@ -6,20 +6,31 @@
 //! (картинки выгружаются и декодируются заново), а неактивное окно тоже бывает видно
 //! и его прокручивают колесом.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashSet;
+use std::sync::{Mutex, PoisonError};
 
 use tauri::{Manager, Runtime, WebviewWindow, Window, WindowEvent};
 
-/// Включён ли сейчас уровень Low.
-static LOW: AtomicBool = AtomicBool::new(false);
+/// Окна (по метке), у которых сейчас уровень Low.
+static LOW: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 /// Обработчик событий окна: при сворачивании и разворачивании меняет уровень памяти.
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
-    if !matches!(event, WindowEvent::Resized(_)) {
-        return;
-    }
-    let minimized = window.is_minimized().unwrap_or(false);
-    if LOW.swap(minimized, Ordering::Relaxed) == minimized {
+    let minimized = match event {
+        WindowEvent::Resized(_) => window.is_minimized().unwrap_or(false),
+        WindowEvent::Destroyed => false,
+        _ => return,
+    };
+    let changed = {
+        let mut low = LOW.lock().unwrap_or_else(PoisonError::into_inner);
+        let low = low.get_or_insert_with(HashSet::new);
+        if minimized {
+            low.insert(window.label().to_string())
+        } else {
+            low.remove(window.label())
+        }
+    };
+    if !changed || matches!(event, WindowEvent::Destroyed) {
         return;
     }
     if let Some(webview) = window.app_handle().get_webview_window(window.label()) {

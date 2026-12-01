@@ -10,6 +10,17 @@ use crate::error::Result;
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub library_path: Option<PathBuf>,
+    /// Размер окна читалки при последнем закрытии.
+    pub reader_window: Option<WindowSize>,
+}
+
+/// Размер окна в логических пикселях и было ли оно развёрнуто.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowSize {
+    pub width: f64,
+    pub height: f64,
+    pub maximized: bool,
 }
 
 /// Читает настройки; повреждённый или отсутствующий файл — настройки по умолчанию.

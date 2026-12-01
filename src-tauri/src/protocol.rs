@@ -1,4 +1,5 @@
-//! Протокол `cover://`: миниатюры обложек из кэша (в WebView2 — http://cover.localhost/<id>).
+//! Протоколы: `cover://` — миниатюры обложек из кэша (в WebView2 — http://cover.localhost/<id>),
+//! `book://` — файлы книг для читалки (см. book_files).
 
 use std::fs;
 use std::io::ErrorKind;
@@ -6,6 +7,7 @@ use std::io::ErrorKind;
 use tauri::http::{Request, Response, header};
 use tauri::{AppHandle, Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
+use crate::book_files;
 use crate::covers;
 use crate::error::Result;
 use crate::library::{Library, queries};
@@ -19,6 +21,35 @@ pub fn cover<R: Runtime>(
     let app = ctx.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         responder.respond(respond(&app, request.uri().path()));
+    });
+}
+
+pub fn book<R: Runtime>(
+    ctx: UriSchemeContext<'_, R>,
+    request: Request<Vec<u8>>,
+    responder: UriSchemeResponder,
+) {
+    let app = ctx.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let range = request
+            .headers()
+            .get(header::RANGE)
+            .and_then(|v| v.to_str().ok());
+        let response = match app.state::<AppState>().library() {
+            Ok(lib) => book_files::respond(
+                &lib,
+                request.method(),
+                request.uri().path(),
+                request.uri().query(),
+                range,
+            ),
+            Err(_) => Response::builder()
+                .status(503)
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .body(Vec::new())
+                .unwrap_or_default(),
+        };
+        responder.respond(response);
     });
 }
 

@@ -1,5 +1,6 @@
 //! Ядро BurmaReader.
 
+pub mod book_files;
 mod commands;
 mod config;
 pub mod covers;
@@ -11,6 +12,7 @@ mod memory;
 #[cfg(windows)]
 mod pdf_render;
 mod protocol;
+pub mod reader;
 mod state;
 pub mod text;
 mod window;
@@ -25,6 +27,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("cover", protocol::cover)
+        .register_asynchronous_uri_scheme_protocol("book", protocol::book)
         .invoke_handler(tauri::generate_handler![
             window::frontend_ready,
             window::set_ui_theme,
@@ -42,8 +45,18 @@ pub fn run() {
             commands::set_cover,
             commands::remove_cover,
             commands::switch_library,
+            reader::open_reader,
+            reader::reader_ready,
+            reader::set_reader_look,
+            reader::reader_book,
+            reader::save_reading_progress,
+            reader::add_bookmark,
+            reader::remove_bookmark,
         ])
-        .on_window_event(memory::on_window_event)
+        .on_window_event(|window, event| {
+            memory::on_window_event(window, event);
+            reader::on_window_event(window, event);
+        })
         .setup(|app| {
             app.manage(AppState::new(app.handle())?);
             // База открывается параллельно с запуском WebView2 и не задерживает показ окна.

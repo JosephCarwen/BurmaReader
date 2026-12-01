@@ -222,6 +222,7 @@ pub async fn switch_library(
     path: PathBuf,
 ) -> Result<LibraryInfo> {
     state.switch_library(&path)?;
+    crate::reader::close_all(&app);
     let _ = app.emit(EVENT_LIBRARY_CHANGED, ());
     library_info_of(&state)
 }

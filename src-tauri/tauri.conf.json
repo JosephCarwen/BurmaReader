@@ -23,7 +23,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost cover: http://cover.localhost data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:",
+      "csp": "default-src 'self' ipc: http://ipc.localhost book: http://book.localhost; script-src 'self'; img-src 'self' asset: http://asset.localhost cover: http://cover.localhost book: http://book.localhost data: blob:; style-src 'self' 'unsafe-inline' blob:; font-src 'self' data: blob:; frame-src blob:; media-src blob:",
       "dangerousDisableAssetCspModification": [
         "style-src"
       ]

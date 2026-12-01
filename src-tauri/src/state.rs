@@ -29,6 +29,8 @@ enum Slot {
 
 pub struct AppState {
     settings_path: PathBuf,
+    /// Настройки пишут и окна читалки при закрытии: чтение-изменение-запись по одному.
+    settings_lock: Mutex<()>,
     cache_root: PathBuf,
     default_library: PathBuf,
     slot: Mutex<Slot>,
@@ -51,6 +53,7 @@ impl AppState {
             .map_err(to_err)?;
         Ok(Self {
             settings_path,
+            settings_lock: Mutex::new(()),
             cache_root,
             default_library: documents.join(DEFAULT_LIBRARY_NAME),
             slot: Mutex::new(Slot::Opening),
@@ -113,11 +116,24 @@ impl AppState {
             return Err(Error::ImportRunning);
         }
         let lib = Arc::new(Library::open(path, &self.cache_root)?);
-        let mut settings: Settings = config::load(&self.settings_path);
-        settings.library_path = Some(path.to_path_buf());
-        config::save(&self.settings_path, &settings)?;
+        self.update_settings(|s| s.library_path = Some(path.to_path_buf()))?;
         *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Slot::Ready(lib.clone());
         Ok(lib)
+    }
+
+    pub fn settings(&self) -> Settings {
+        config::load(&self.settings_path)
+    }
+
+    /// Меняет настройки и сохраняет их.
+    pub fn update_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<()> {
+        let _guard = self
+            .settings_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut settings = config::load(&self.settings_path);
+        change(&mut settings);
+        config::save(&self.settings_path, &settings)
     }
 }
 

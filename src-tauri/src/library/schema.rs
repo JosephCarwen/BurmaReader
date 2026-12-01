@@ -8,7 +8,7 @@ type Migration = fn(&Transaction<'_>) -> Result<()>;
 
 /// Миграции по порядку; индекс + 1 = версия схемы после применения.
 /// Выпущенные миграции не менять: только добавлять новые.
-const MIGRATIONS: &[Migration] = &[migration_1, migration_2];
+const MIGRATIONS: &[Migration] = &[migration_1, migration_2, migration_3];
 
 fn migration_1(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(MIGRATION_1)?;
@@ -17,6 +17,11 @@ fn migration_1(tx: &Transaction<'_>) -> Result<()> {
 
 fn migration_2(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(MIGRATION_2)?;
+    Ok(())
+}
+
+fn migration_3(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(MIGRATION_3)?;
     Ok(())
 }
 
@@ -179,6 +184,29 @@ SELECT b.id, b.title,
 FROM books b;
 ";
 
+/// Этап 4: читалка.
+/// - позиция чтения своя у каждого формата книги (CFI из EPUB не подходит к PDF);
+/// - у закладок — доля прочитанного (для сортировки и показа) и начало текста страницы.
+const MIGRATION_3: &str = r"
+CREATE TABLE reading_progress_v3 (
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    format TEXT NOT NULL,
+    position TEXT NOT NULL,
+    percent REAL NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (book_id, format)
+) WITHOUT ROWID;
+INSERT INTO reading_progress_v3 (book_id, format, position, percent, updated_at)
+SELECT book_id, format, position, percent, updated_at FROM reading_progress;
+DROP TABLE reading_progress;
+ALTER TABLE reading_progress_v3 RENAME TO reading_progress;
+
+ALTER TABLE bookmarks ADD COLUMN percent REAL NOT NULL DEFAULT 0;
+ALTER TABLE bookmarks ADD COLUMN excerpt TEXT;
+DROP INDEX bookmarks_book;
+CREATE INDEX bookmarks_book ON bookmarks(book_id, format, percent);
+";
+
 /// Приводит схему к последней версии.
 pub fn migrate(conn: &mut Connection) -> Result<()> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -310,5 +338,53 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(found, vec![1]);
+    }
+
+    /// Позиция и закладки, записанные по схеме 2, переживают миграцию 3.
+    #[test]
+    fn migration_3_keeps_progress_and_bookmarks() {
+        let mut conn = memory();
+        migrate_to(&mut conn, 0, 2).unwrap();
+        conn.execute_batch(
+            "INSERT INTO books (id, title, sort_title, author_sort, path, dedup_key, added_at, modified_at)
+                 VALUES (1, 'Книга', 'книга', 'автор', 'x', 'k', 0, 0);
+             INSERT INTO reading_progress (book_id, format, position, percent, updated_at)
+                 VALUES (1, 'EPUB', 'epubcfi(/6/4!/4)', 0.25, 10);
+             INSERT INTO bookmarks (book_id, format, position, label, created_at)
+                 VALUES (1, 'EPUB', 'epubcfi(/6/8!/2)', 'Глава 3', 20);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+
+        let progress: (String, f64) = conn
+            .query_row(
+                "SELECT position, percent FROM reading_progress WHERE book_id = 1 AND format = 'EPUB'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(progress, ("epubcfi(/6/4!/4)".to_string(), 0.25));
+        // Теперь у каждого формата своя позиция.
+        conn.execute(
+            "INSERT INTO reading_progress (book_id, format, position, percent, updated_at)
+             VALUES (1, 'PDF', 'epubcfi(/6/2)', 0.5, 11)",
+            [],
+        )
+        .unwrap();
+        let bookmark: (String, f64, Option<String>) = conn
+            .query_row(
+                "SELECT label, percent, excerpt FROM bookmarks WHERE book_id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(bookmark, ("Глава 3".to_string(), 0.0, None));
+        // Удаление книги удаляет и позиции (внешние ключи включены, как в Library).
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        conn.execute("DELETE FROM books WHERE id = 1", []).unwrap();
+        let left: i64 = conn
+            .query_row("SELECT count(*) FROM reading_progress", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
     }
 }

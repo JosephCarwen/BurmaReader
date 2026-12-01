@@ -1,0 +1,435 @@
+//! Окна читалки: одно окно на книгу и формат.
+//!
+//! Окно создаётся скрытым и показывается командой `reader_ready`, когда страница уже отрисована
+//! на сохранённой позиции. Позиция чтения и закладки хранятся в базе библиотеки; команды
+//! проверяют id библиотеки, чтобы после её смены окно не писало в чужую базу.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use tauri::window::Color;
+use tauri::{
+    AppHandle, Manager, Runtime, State, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    Window, WindowEvent,
+};
+
+use crate::book_files::{self, ArchiveEntry, SplitEntry};
+use crate::config::WindowSize;
+use crate::error::{Error, Result};
+use crate::formats::Format;
+use crate::formats::fb2_html::Manifest;
+use crate::library::reading::{self, Bookmark, NewBookmark, Progress};
+use crate::library::{Library, now};
+use crate::state::AppState;
+
+const LABEL_PREFIX: &str = "reader-";
+const MAIN_WINDOW: &str = "main";
+/// Если фронтенд так и не сообщил о готовности (ошибка в JS), окно показывается через этот срок.
+const SHOW_FALLBACK: Duration = Duration::from_secs(4);
+const MIN_SIZE: (f64, f64) = (420.0, 360.0);
+/// Окно по умолчанию: ширина в логических пикселях и доля высоты рабочей области экрана.
+const DEFAULT_WIDTH: f64 = 900.0;
+const DEFAULT_HEIGHT_SHARE: f64 = 0.92;
+/// Примерная высота заголовка окна: inner_size задаёт только клиентскую часть.
+const TITLE_BAR: f64 = 32.0;
+/// Замер открытия (scripts/bench-reader.mjs): в stdout печатается момент готовности окна.
+const BENCH_ENV: &str = "BURMA_BENCH_READER";
+
+/// Начало open_reader и время клика в мс от эпохи.
+type Opening = (Instant, Option<f64>);
+
+/// Окна, которые сейчас открываются, по меткам.
+static OPENING: Mutex<Option<HashMap<String, Opening>>> = Mutex::new(None);
+/// Последний размер окна читалки; сохраняется в настройки, когда окно закрывают.
+static LAST_SIZE: Mutex<Option<WindowSize>> = Mutex::new(None);
+
+pub fn is_reader(label: &str) -> bool {
+    label.starts_with(LABEL_PREFIX)
+}
+
+fn label_for(id: i64, format: Format) -> String {
+    format!("{LABEL_PREFIX}{id}-{}", format.code().to_ascii_lowercase())
+}
+
+/// Открывает книгу в окне читалки (или показывает уже открытое окно этой книги).
+/// `format` — код формата; если не задан, выбирается сам (см. reading::choose_format).
+/// `requested_at` — момент клика в интерфейсе (мс от эпохи), только для замеров.
+#[tauri::command]
+pub async fn open_reader(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    format: Option<String>,
+    requested_at: Option<f64>,
+) -> Result<()> {
+    let started = Instant::now();
+    let lib = state.library()?;
+    let (format, title, authors) = lib.read(|c| {
+        let format = reading::choose_format(c, id, format.as_deref())?;
+        let (title, authors) = reading::title(c, id)?;
+        Ok((format, title, authors))
+    })?;
+    let label = label_for(id, format);
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    {
+        let mut opening = lock(&OPENING);
+        let opening = opening.get_or_insert_with(HashMap::new);
+        // Двойной щелчок и Enter подряд: окно уже создаётся.
+        if opening.contains_key(&label) {
+            return Ok(());
+        }
+        opening.insert(label.clone(), (started, requested_at));
+    }
+
+    let saved = state.settings().reader_window;
+    let place = placement(&app, saved);
+    let size = WindowSize {
+        width: place.width,
+        height: place.height,
+        maximized: saved.is_some_and(|s| s.maximized),
+    };
+    *lock(&LAST_SIZE) = Some(size);
+    let url = format!(
+        "reader.html?library={}&id={id}&format={}",
+        lib.id(),
+        format.code()
+    );
+    let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+        .title(window_title(&title, &authors))
+        .inner_size(place.width, place.height)
+        .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
+        .position(place.x, place.y)
+        .maximized(size.maximized)
+        .visible(false)
+        .build();
+    match built {
+        Ok(window) => {
+            spawn_show_fallback(window);
+            Ok(())
+        }
+        Err(e) => {
+            if let Some(opening) = lock(&OPENING).as_mut() {
+                opening.remove(&label);
+            }
+            Err(Error::Other(e.to_string()))
+        }
+    }
+}
+
+/// Цвета окна под тему читалки: заголовок окна и фон (виден при изменении размера).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReaderLook {
+    dark: bool,
+    background: [u8; 3],
+}
+
+fn apply_look(window: &WebviewWindow, look: ReaderLook) {
+    let _ = window.set_theme(Some(if look.dark { Theme::Dark } else { Theme::Light }));
+    let [r, g, b] = look.background;
+    let _ = window.set_background_color(Some(Color(r, g, b, 0xff)));
+}
+
+/// Страница отрисована: окно читалки показывается. Возвращает мс с начала open_reader.
+#[tauri::command]
+pub fn reader_ready(window: WebviewWindow, look: ReaderLook) -> Result<f64, String> {
+    apply_look(&window, look);
+    if !window.is_visible().unwrap_or(false) {
+        window.show().map_err(|e| e.to_string())?;
+        window.set_focus().map_err(|e| e.to_string())?;
+    }
+    let opened = lock(&OPENING)
+        .as_mut()
+        .and_then(|m| m.remove(window.label()));
+    let open_ms = opened.map_or(0.0, |(t, _)| t.elapsed().as_secs_f64() * 1000.0);
+    if std::env::var_os(BENCH_ENV).is_some() {
+        let now_ms = epoch_ms();
+        let total_ms = opened.and_then(|(_, r)| r).map_or(open_ms, |r| now_ms - r);
+        println!(
+            "BURMA_READER_READY label={} total_ms={total_ms:.1} open_ms={open_ms:.1} epoch_ms={now_ms:.0}",
+            window.label()
+        );
+    }
+    Ok(open_ms)
+}
+
+/// Тема читалки изменилась.
+#[tauri::command]
+pub fn set_reader_look(window: WebviewWindow, look: ReaderLook) {
+    apply_look(&window, look);
+}
+
+/// Всё, что нужно читалке для открытия книги.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReaderBook {
+    pub library: String,
+    pub id: i64,
+    pub title: String,
+    pub authors: Vec<String>,
+    pub format: &'static str,
+    /// Размер файла на диске (PDF читается кусками и должен знать его заранее).
+    pub size: u64,
+    /// Файлы архива EPUB (для остальных форматов пусто).
+    pub entries: Vec<ArchiveEntry>,
+    /// Большие файлы XHTML книги EPUB, которые читалка берёт частями.
+    pub splits: Vec<SplitEntry>,
+    /// Разделы и оглавление книги FB2 (FB2.ZIP), переведённой ядром в XHTML.
+    pub fb2: Option<Manifest>,
+    pub progress: Option<Progress>,
+    pub bookmarks: Vec<Bookmark>,
+}
+
+/// Данные книги для читалки (без файлов: их окно берёт по протоколу book://).
+pub fn load_reader_book(lib: &Library, id: i64, format: Format) -> Result<ReaderBook> {
+    let ((title, authors), file, progress, bookmarks) = lib.read(|c| {
+        Ok((
+            reading::title(c, id)?,
+            reading::format_file(c, id, format)?,
+            reading::progress(c, id, format)?,
+            reading::bookmarks(c, id, format)?,
+        ))
+    })?;
+    let file = file.ok_or(Error::NotFound)?;
+    let path = lib.book_dir(&file.dir).join(&file.file_name);
+    let size = std::fs::metadata(&path)?.len();
+    let entries = if format == Format::Epub {
+        book_files::epub_entries(&path)?
+    } else {
+        Vec::new()
+    };
+    let splits = if format == Format::Epub {
+        book_files::epub_splits(lib, id, &entries)?.entries()
+    } else {
+        Vec::new()
+    };
+    let fb2 = if matches!(format, Format::Fb2 | Format::Fbz) {
+        Some(book_files::fb2_book(lib, id, format)?.manifest.clone())
+    } else {
+        None
+    };
+    Ok(ReaderBook {
+        library: lib.id().to_string(),
+        id,
+        title,
+        authors,
+        format: format.code(),
+        size,
+        entries,
+        splits,
+        fb2,
+        progress,
+        bookmarks,
+    })
+}
+
+#[tauri::command]
+pub async fn reader_book(
+    state: State<'_, AppState>,
+    library: String,
+    id: i64,
+    format: String,
+) -> Result<ReaderBook> {
+    let lib = library_for(&state, &library)?;
+    let format = parse_format(&format)?;
+    blocking(move || load_reader_book(&lib, id, format)).await
+}
+
+#[tauri::command]
+pub async fn save_reading_progress(
+    state: State<'_, AppState>,
+    library: String,
+    id: i64,
+    format: String,
+    position: String,
+    percent: f64,
+) -> Result<()> {
+    let lib = library_for(&state, &library)?;
+    let format = parse_format(&format)?;
+    blocking(move || reading::save_progress(&lib.connect()?, id, format, &position, percent, now()))
+        .await
+}
+
+#[tauri::command]
+pub async fn add_bookmark(
+    state: State<'_, AppState>,
+    library: String,
+    id: i64,
+    format: String,
+    bookmark: NewBookmark,
+) -> Result<Bookmark> {
+    let lib = library_for(&state, &library)?;
+    let format = parse_format(&format)?;
+    blocking(move || reading::add_bookmark(&lib.connect()?, id, format, &bookmark, now())).await
+}
+
+#[tauri::command]
+pub async fn remove_bookmark(
+    state: State<'_, AppState>,
+    library: String,
+    bookmark: i64,
+) -> Result<()> {
+    let lib = library_for(&state, &library)?;
+    blocking(move || reading::remove_bookmark(&lib.connect()?, bookmark).map(|_| ())).await
+}
+
+/// Закрывает все окна читалки (после смены библиотеки их книги недоступны).
+pub fn close_all<R: Runtime>(app: &AppHandle<R>) {
+    for (label, window) in app.webview_windows() {
+        if is_reader(&label) {
+            let _ = window.destroy();
+        }
+    }
+}
+
+/// События окон: запоминаем размер окна читалки и сохраняем его, когда окно закрывают.
+pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
+    if !is_reader(window.label()) {
+        return;
+    }
+    match event {
+        WindowEvent::Resized(_) => remember_size(window),
+        WindowEvent::Destroyed => {
+            // Окно закрыли, не дождавшись показа: его можно открыть снова.
+            if let Some(opening) = lock(&OPENING).as_mut() {
+                opening.remove(window.label());
+            }
+            let size = *lock(&LAST_SIZE);
+            if let Some(size) = size {
+                let _ = window
+                    .app_handle()
+                    .state::<AppState>()
+                    .update_settings(|s| s.reader_window = Some(size));
+            }
+            // Закрыто последнее окно читалки: разобранные книги больше не нужны.
+            let others = window
+                .app_handle()
+                .webview_windows()
+                .keys()
+                .any(|label| is_reader(label) && label != window.label());
+            if !others {
+                book_files::clear_caches();
+            }
+        }
+        _ => {}
+    }
+}
+
+fn remember_size<R: Runtime>(window: &Window<R>) {
+    if !window.is_visible().unwrap_or(false)
+        || window.is_minimized().unwrap_or(true)
+        || window.is_fullscreen().unwrap_or(true)
+    {
+        return;
+    }
+    let maximized = window.is_maximized().unwrap_or(false);
+    let mut last = lock(&LAST_SIZE);
+    if maximized {
+        if let Some(size) = last.as_mut() {
+            size.maximized = true;
+        }
+        return;
+    }
+    let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else {
+        return;
+    };
+    *last = Some(WindowSize {
+        width: f64::from(size.width) / scale,
+        height: f64::from(size.height) / scale,
+        maximized: false,
+    });
+}
+
+struct Placement {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+/// Размер (сохранённый или по умолчанию), вписанный в рабочую область экрана главного окна,
+/// и положение по центру этого экрана. Всё в логических пикселях.
+fn placement<R: Runtime>(app: &AppHandle<R>, saved: Option<WindowSize>) -> Placement {
+    let monitor = app
+        .get_webview_window(MAIN_WINDOW)
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let (ax, ay, aw, ah) = monitor.map_or((0.0, 0.0, 1280.0, 800.0), |m| {
+        let scale = m.scale_factor();
+        let area = m.work_area();
+        (
+            f64::from(area.position.x) / scale,
+            f64::from(area.position.y) / scale,
+            f64::from(area.size.width) / scale,
+            f64::from(area.size.height) / scale,
+        )
+    });
+    let (width, height) = saved.map_or(
+        (DEFAULT_WIDTH, ah * DEFAULT_HEIGHT_SHARE - TITLE_BAR),
+        |s| (s.width, s.height),
+    );
+    let width = width.min(aw).max(MIN_SIZE.0);
+    let height = height.min(ah - TITLE_BAR).max(MIN_SIZE.1);
+    Placement {
+        x: ax + ((aw - width) / 2.0).max(0.0),
+        y: ay + ((ah - height - TITLE_BAR) / 2.0).max(0.0),
+        width,
+        height,
+    }
+}
+
+fn window_title(title: &str, authors: &[String]) -> String {
+    if authors.is_empty() {
+        title.to_string()
+    } else {
+        format!("{title} — {}", authors.join(", "))
+    }
+}
+
+fn spawn_show_fallback(window: WebviewWindow) {
+    std::thread::spawn(move || {
+        std::thread::sleep(SHOW_FALLBACK);
+        if !window.is_visible().unwrap_or(true) {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    });
+}
+
+/// Открытая библиотека, если это та, из которой открыта книга.
+fn library_for(state: &AppState, library: &str) -> Result<std::sync::Arc<Library>> {
+    let lib = state.library()?;
+    if lib.id() == library {
+        Ok(lib)
+    } else {
+        Err(Error::LibraryUnavailable("the library was switched".into()))
+    }
+}
+
+fn parse_format(code: &str) -> Result<Format> {
+    Format::from_code(code).ok_or(Error::UnsupportedFormat)
+}
+
+/// Работа с диском и базой — в отдельном потоке, не в потоках async-команд.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| Error::Other(e.to_string()))?
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn epoch_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+}

@@ -3,7 +3,9 @@
 pub mod epub;
 pub mod fb2;
 mod fb2_genres;
+pub mod fb2_html;
 pub mod pdf;
+pub mod xhtml_split;
 mod xml;
 
 use std::path::Path;
