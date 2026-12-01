@@ -13,6 +13,7 @@ use crate::library::catalog::{self, CatalogItem, Category};
 use crate::library::custom::{self, ColumnDef, CustomColumn};
 use crate::library::edit::{self, BookChanges, BulkChanges, EditResult};
 use crate::library::queries::{self, BookDetails, BookPage, Cursor, FilterCategory, Sort};
+use crate::library::replace::{self, ReplacePreview, ReplaceSpec};
 use crate::library::searches::{self, NamedSearch, SearchKind};
 use crate::library::sort::fold;
 use crate::library::{Library, now, now_ms, write};
@@ -463,4 +464,37 @@ pub async fn remove_custom_column(
     id: i64,
 ) -> Result<()> {
     write_in_background(&app, &state, move |lib| custom::remove(&lib.connect()?, id)).await
+}
+
+/// Поиск и замена: было и станет у первых книг.
+#[tauri::command]
+pub async fn replace_preview(
+    state: State<'_, AppState>,
+    ids: Vec<i64>,
+    spec: ReplaceSpec,
+) -> Result<Vec<ReplacePreview>> {
+    state.library()?.read(|c| replace::preview(c, &ids, &spec))
+}
+
+/// Поиск и замена в книгах — фоновым заданием (итог — EditResult).
+#[tauri::command]
+pub fn replace_in_books(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<i64>,
+    spec: ReplaceSpec,
+) -> Result<u64> {
+    submit_job(&app, &state, "bulkReplace", move |lib, job| {
+        replace::apply(
+            &mut lib.connect()?,
+            lib,
+            &ids,
+            &spec,
+            now(),
+            &mut |done, total| {
+                job.library_changed();
+                job.progress(done, total)
+            },
+        )
+    })
 }

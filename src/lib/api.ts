@@ -212,6 +212,26 @@ export interface BulkChanges {
   custom?: Record<number, CustomValue>;
 }
 
+/** Поле поиска и замены; свой столбец — по id. */
+export type ReplaceFieldKey = 'title' | 'authors' | 'series' | 'tags' | 'publisher' | 'language' | 'description' | 'isbn';
+
+export interface ReplaceSpec {
+  field: ReplaceFieldKey | { custom: number };
+  find: string;
+  replace: string;
+  /** Регулярное выражение (в замене — $1, ${name}). */
+  regex: boolean;
+  caseSensitive: boolean;
+}
+
+/** Было и станет у книги (предпросмотр замены). */
+export interface ReplacePreview {
+  id: number;
+  title: string;
+  before: string;
+  after: string;
+}
+
 export interface EditResult {
   /** Сколько книг изменено. */
   changed: number;
@@ -283,6 +303,10 @@ export const api = {
   updateCustomColumn: (id: number, name: string, values: string[]) =>
     invoke<CustomColumn>('update_custom_column', { id, name, values }),
   removeCustomColumn: (id: number) => invoke<void>('remove_custom_column', { id }),
+  /** Было и станет у первых книг (не больше 25). */
+  replacePreview: (ids: number[], spec: ReplaceSpec) => invoke<ReplacePreview[]>('replace_preview', { ids, spec }),
+  /** Поиск и замена — фоновое задание (итог — EditResult). */
+  replaceInBooks: (ids: number[], spec: ReplaceSpec) => invoke<number>('replace_in_books', { ids, spec }),
   /** Выбирает виртуальную библиотеку (null — все книги). */
   setVirtualLibrary: (name: string | null) => invoke<LibraryInfo>('set_virtual_library', { name }),
   cancelJob: (id: number) => invoke<void>('cancel_job', { id }),

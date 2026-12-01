@@ -135,7 +135,7 @@ fn check_index(index: f64) -> Result<()> {
 
 impl BookChanges {
     /// Проверяет значения и приводит их к виду, в котором они хранятся.
-    fn cleaned(mut self) -> Result<Self> {
+    pub(crate) fn cleaned(mut self) -> Result<Self> {
         if let Some(title) = &mut self.title {
             *title = text::clean(title);
             if title.is_empty() {
@@ -254,7 +254,7 @@ pub fn update_book(
     Ok(result)
 }
 
-/// Изменяет несколько книг пачками по BATCH; номера в серии идут в порядке `ids`.
+/// Изменяет несколько книг одинаково, пачками по BATCH; номера в серии идут в порядке `ids`.
 pub fn update_books(
     conn: &mut Connection,
     lib: &Library,
@@ -264,6 +264,26 @@ pub fn update_books(
     tick: Tick<'_>,
 ) -> Result<EditResult> {
     let changes = changes.cleaned()?;
+    update_each(conn, lib, ids, now, tick, &mut |tx, id, position| {
+        let tags = book_strings(tx, BOOK_TAGS, id)?;
+        Ok(Some(changes.for_book(position, tags)))
+    })
+}
+
+/// Изменения книги `id` (`position` — её номер в списке); None — книгу не трогать.
+pub(crate) type EachChange<'a> =
+    &'a mut dyn FnMut(&Connection, i64, usize) -> Result<Option<BookChanges>>;
+
+/// Изменяет книги по одной (у каждой — свои изменения) пачками по BATCH: одна транзакция на
+/// пачку, ход работы — `tick`. Удалённые за это время книги пропускаются.
+pub(crate) fn update_each(
+    conn: &mut Connection,
+    lib: &Library,
+    ids: &[i64],
+    now: i64,
+    tick: Tick<'_>,
+    changes: EachChange<'_>,
+) -> Result<EditResult> {
     let mut result = EditResult::default();
     let total = ids.len() as u64;
     let mut stopped = Ok(());
@@ -271,8 +291,9 @@ pub fn update_books(
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut moves = Vec::new();
         for (offset, &id) in chunk.iter().enumerate() {
-            let tags = book_strings(&tx, BOOK_TAGS, id)?;
-            let book = changes.for_book(batch * BATCH + offset, tags);
+            let Some(book) = changes(&tx, id, batch * BATCH + offset)? else {
+                continue;
+            };
             match apply(&tx, id, &book, now) {
                 // Книгу успели удалить — пропускаем.
                 Err(Error::NotFound) => continue,
@@ -309,13 +330,13 @@ fn finish(tx: Transaction<'_>, lib: &Library, moves: &[Move]) -> Result<()> {
     Ok(())
 }
 
-const BOOK_AUTHORS: &str =
+pub(crate) const BOOK_AUTHORS: &str =
     "SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id
      WHERE ba.book_id = ?1 ORDER BY ba.position";
-const BOOK_TAGS: &str = "SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id
+pub(crate) const BOOK_TAGS: &str = "SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id
      WHERE bt.book_id = ?1 ORDER BY t.sort";
 
-fn book_strings(conn: &Connection, sql: &str, id: i64) -> Result<Vec<String>> {
+pub(crate) fn book_strings(conn: &Connection, sql: &str, id: i64) -> Result<Vec<String>> {
     let mut stmt = conn.prepare_cached(sql)?;
     let rows = stmt.query_map([id], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

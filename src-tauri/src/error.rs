@@ -41,6 +41,8 @@ pub enum Error {
     InvalidInput(String),
     #[error("a column with this name already exists")]
     LabelTaken,
+    #[error("invalid regular expression: {0}")]
+    InvalidRegex(String),
     #[error("{0}")]
     Other(String),
 }
@@ -63,6 +65,7 @@ impl Error {
             Self::NotFound => "not_found",
             Self::InvalidInput(_) => "invalid_input",
             Self::LabelTaken => "label_taken",
+            Self::InvalidRegex(_) => "invalid_regex",
             Self::Other(_) => "other",
         }
     }

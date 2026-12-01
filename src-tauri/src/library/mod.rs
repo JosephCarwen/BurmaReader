@@ -7,6 +7,7 @@ pub mod edit;
 pub mod paths;
 pub mod queries;
 pub mod reading;
+pub mod replace;
 pub mod schema;
 pub mod search;
 pub mod searches;

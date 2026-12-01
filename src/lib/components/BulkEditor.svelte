@@ -7,6 +7,7 @@
   import { customColumns, parseCustomField } from '../state/custom.svelte';
   import { filters } from '../state/filters.svelte';
   import { ui } from '../state/ui.svelte';
+  import BulkReplace, { emptyReplaceForm, replaceSpec } from './BulkReplace.svelte';
   import CustomFieldInput from './CustomFieldInput.svelte';
   import SuggestInput from './SuggestInput.svelte';
 
@@ -33,6 +34,9 @@
   let clearCustom = $state<Record<number, boolean>>({});
   let error = $state<string | null>(null);
   let busy = $state(false);
+  /** Вкладка: значения полей или поиск и замена. */
+  let mode = $state<'values' | 'replace'>('values');
+  let replaceForm = $state(emptyReplaceForm());
 
   onMount(() => dialog.showModal());
 
@@ -74,8 +78,26 @@
     return c;
   }
 
+  async function runReplace() {
+    const spec = replaceSpec(replaceForm);
+    if (!spec) {
+      error = t.replace.empty;
+      return;
+    }
+    busy = true;
+    try {
+      await api.replaceInBooks(ids, spec);
+      dialog.close();
+    } catch (err) {
+      error = errorText(err);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function save() {
     if (busy) return;
+    if (mode === 'replace') return runReplace();
     const c = changes();
     if (typeof c === 'string') {
       error = c;
@@ -113,87 +135,100 @@
       </button>
     </header>
 
-    <div class="fields">
-      <p class="hint wide">{t.editor.bulk.hint}</p>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" class:active={mode === 'values'} aria-selected={mode === 'values'} onclick={() => ((mode = 'values'), (error = null))}>
+        {t.replace.valuesTab}
+      </button>
+      <button type="button" role="tab" class:active={mode === 'replace'} aria-selected={mode === 'replace'} onclick={() => ((mode = 'replace'), (error = null))}>
+        {t.replace.tab}
+      </button>
+    </div>
 
-      <label for="bulk-authors">{t.editor.fields.authors}</label>
-      <div>
-        <SuggestInput id="bulk-authors" bind:value={authors} options={filters.names.authors} separator="&" />
-        <p class="hint">{t.editor.authorsHint}</p>
-      </div>
+    {#if mode === 'replace'}
+      <BulkReplace {ids} bind:form={replaceForm} />
+    {:else}
+      <div class="fields">
+        <p class="hint wide">{t.editor.bulk.hint}</p>
 
-      <label for="bulk-series">{t.editor.fields.series}</label>
-      <div class="stack">
-        <div class:disabled={clearSeries}>
-          <SuggestInput id="bulk-series" bind:value={series} options={filters.names.series} />
+        <label for="bulk-authors">{t.editor.fields.authors}</label>
+        <div>
+          <SuggestInput id="bulk-authors" bind:value={authors} options={filters.names.authors} separator="&" />
+          <p class="hint">{t.editor.authorsHint}</p>
         </div>
-        <div class="options">
-          <label class="check">
-            <input type="checkbox" bind:checked={numbered} disabled={clearSeries || !clean(series)} />
-            {t.editor.bulk.numberFrom}
-          </label>
-          <input
-            class="field short"
-            inputmode="decimal"
-            aria-label={t.editor.bulk.numberFrom}
-            bind:value={seriesStart}
-            disabled={!numbered || clearSeries || !clean(series)}
-          />
-          <label class="check">
-            <input type="checkbox" bind:checked={clearSeries} />
-            {t.editor.bulk.clearSeries}
-          </label>
-        </div>
-      </div>
 
-      <label for="bulk-rating">{t.editor.fields.rating}</label>
-      <select id="bulk-rating" class="field" bind:value={rating}>
-        <option value={-1}>{t.editor.bulk.ratingKeep}</option>
-        <option value={0}>{t.editor.ratingClear}</option>
-        {#each [5, 4, 3, 2, 1] as n (n)}
-          <option value={n}>{fmt.stars(n)}</option>
-        {/each}
-      </select>
-
-      <label for="bulk-add-tags">{t.editor.bulk.addTags}</label>
-      <SuggestInput id="bulk-add-tags" bind:value={addTags} options={filters.names.tags} separator="," />
-
-      <label for="bulk-remove-tags">{t.editor.bulk.removeTags}</label>
-      <div>
-        <SuggestInput id="bulk-remove-tags" bind:value={removeTags} options={filters.names.tags} separator="," />
-        <p class="hint">{t.editor.tagsHint}</p>
-      </div>
-
-      <label for="bulk-publisher">{t.editor.fields.publisher}</label>
-      <div class="options">
-        <input id="bulk-publisher" class="field" bind:value={publisher} disabled={clearPublisher} spellcheck="false" />
-        <label class="check">
-          <input type="checkbox" bind:checked={clearPublisher} />
-          {t.editor.bulk.clearPublisher}
-        </label>
-      </div>
-
-      <label for="bulk-language">{t.editor.fields.language}</label>
-      <input id="bulk-language" class="field short" bind:value={language} spellcheck="false" />
-
-      {#each customColumns.list as column (column.id)}
-        {@const fieldId = `bulk-custom-${column.id}`}
-        {#if column.kind === 'rating'}
-          <span class="label">{column.name}</span>
-        {:else}
-          <label for={fieldId}>{column.name}</label>
-        {/if}
-        <div class="options">
-          <div class="grow" class:disabled={clearCustom[column.id]}>
-            <CustomFieldInput {column} id={fieldId} bind:value={custom[column.id]} disabled={clearCustom[column.id]} />
+        <label for="bulk-series">{t.editor.fields.series}</label>
+        <div class="stack">
+          <div class:disabled={clearSeries}>
+            <SuggestInput id="bulk-series" bind:value={series} options={filters.names.series} />
           </div>
+          <div class="options">
+            <label class="check">
+              <input type="checkbox" bind:checked={numbered} disabled={clearSeries || !clean(series)} />
+              {t.editor.bulk.numberFrom}
+            </label>
+            <input
+              class="field short"
+              inputmode="decimal"
+              aria-label={t.editor.bulk.numberFrom}
+              bind:value={seriesStart}
+              disabled={!numbered || clearSeries || !clean(series)}
+            />
+            <label class="check">
+              <input type="checkbox" bind:checked={clearSeries} />
+              {t.editor.bulk.clearSeries}
+            </label>
+          </div>
+        </div>
+
+        <label for="bulk-rating">{t.editor.fields.rating}</label>
+        <select id="bulk-rating" class="field" bind:value={rating}>
+          <option value={-1}>{t.editor.bulk.ratingKeep}</option>
+          <option value={0}>{t.editor.ratingClear}</option>
+          {#each [5, 4, 3, 2, 1] as n (n)}
+            <option value={n}>{fmt.stars(n)}</option>
+          {/each}
+        </select>
+
+        <label for="bulk-add-tags">{t.editor.bulk.addTags}</label>
+        <SuggestInput id="bulk-add-tags" bind:value={addTags} options={filters.names.tags} separator="," />
+
+        <label for="bulk-remove-tags">{t.editor.bulk.removeTags}</label>
+        <div>
+          <SuggestInput id="bulk-remove-tags" bind:value={removeTags} options={filters.names.tags} separator="," />
+          <p class="hint">{t.editor.tagsHint}</p>
+        </div>
+
+        <label for="bulk-publisher">{t.editor.fields.publisher}</label>
+        <div class="options">
+          <input id="bulk-publisher" class="field" bind:value={publisher} disabled={clearPublisher} spellcheck="false" />
           <label class="check">
-            <input type="checkbox" bind:checked={clearCustom[column.id]} />
+            <input type="checkbox" bind:checked={clearPublisher} />
             {t.editor.bulk.clearPublisher}
           </label>
         </div>
-      {/each}
-    </div>
+
+        <label for="bulk-language">{t.editor.fields.language}</label>
+        <input id="bulk-language" class="field short" bind:value={language} spellcheck="false" />
+
+        {#each customColumns.list as column (column.id)}
+          {@const fieldId = `bulk-custom-${column.id}`}
+          {#if column.kind === 'rating'}
+            <span class="label">{column.name}</span>
+          {:else}
+            <label for={fieldId}>{column.name}</label>
+          {/if}
+          <div class="options">
+            <div class="grow" class:disabled={clearCustom[column.id]}>
+              <CustomFieldInput {column} id={fieldId} bind:value={custom[column.id]} disabled={clearCustom[column.id]} />
+            </div>
+            <label class="check">
+              <input type="checkbox" bind:checked={clearCustom[column.id]} />
+              {t.editor.bulk.clearPublisher}
+            </label>
+          </div>
+        {/each}
+      </div>
+    {/if}
 
     {#if error}
       <p class="error" role="alert">{error}</p>
@@ -203,7 +238,9 @@
       <span></span>
       <div class="actions">
         <button type="button" class="button" onclick={() => dialog.close()}>{t.editor.cancel}</button>
-        <button type="submit" class="button primary" disabled={busy}>{t.editor.save}</button>
+        <button type="submit" class="button primary" disabled={busy}>
+          {mode === 'replace' ? t.replace.apply : t.editor.save}
+        </button>
       </div>
     </footer>
   </form>
@@ -232,6 +269,27 @@
   .grow {
     flex: 1;
     min-width: 0;
+  }
+
+  .tabs {
+    display: flex;
+    gap: 4px;
+    padding: 8px 16px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tabs button {
+    padding: 6px 12px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+  }
+
+  .tabs button.active {
+    border-bottom-color: var(--accent);
+    color: var(--text);
+    font-weight: 600;
   }
 
   .wide {

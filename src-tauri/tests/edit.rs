@@ -1,13 +1,16 @@
 //! Редактор метаданных: изменение книг, перенос файлов, обложки.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use burmareader_lib::error::Error;
 use burmareader_lib::import::{self, Observer, Progress};
 use burmareader_lib::library::catalog::{self, Category};
+use burmareader_lib::library::custom::{self, ColumnDef, ColumnKind};
 use burmareader_lib::library::edit::{self, BookChanges, BulkChanges};
 use burmareader_lib::library::queries::{self, BookDetails, Sort, SortColumn};
+use burmareader_lib::library::replace::{self, ReplaceField, ReplaceSpec};
 use burmareader_lib::library::{Library, now};
 
 struct Quiet;
@@ -480,4 +483,136 @@ fn renames_and_merges_catalog_values() {
         ),
         Err(Error::NotFound)
     ));
+}
+
+#[test]
+fn search_and_replace_in_books() {
+    let f = library();
+    let mut conn = f.lib.connect().unwrap();
+    let all = f.ids("");
+    let mut tick = |_: u64, _: u64| Ok(());
+    let spec = |field, find: &str, replace: &str, regex| ReplaceSpec {
+        field,
+        find: find.into(),
+        replace: replace.into(),
+        regex,
+        case_sensitive: false,
+    };
+
+    // Тег целиком (регулярное выражение): у всех его книг.
+    let tag = f.lib.read(|c| catalog::items(c, Category::Tags)).unwrap()[0].clone();
+    let s = spec(
+        ReplaceField::Tags,
+        &format!("^{}$", regex_escape(&tag.name)),
+        "Заменённый тег",
+        true,
+    );
+    let preview = f.lib.read(|c| replace::preview(c, &all, &s)).unwrap();
+    assert_eq!(preview.len(), all.len());
+    let changed: Vec<_> = preview.iter().filter(|p| p.before != p.after).collect();
+    assert_eq!(changed.len() as i64, tag.count);
+    assert!(changed.iter().all(|p| p.after.contains("Заменённый тег")));
+    let result = replace::apply(&mut conn, &f.lib, &all, &s, now(), &mut tick).unwrap();
+    assert_eq!(result.changed as i64, tag.count);
+    assert_eq!(f.count(&format!("tag:\"={}\"", tag.name)), 0);
+    assert_eq!(f.count("tag:\"=заменённый тег\""), tag.count);
+
+    // Обычный текст без учёта регистра; ничего не нашлось — книги не меняются.
+    let s = spec(ReplaceField::Title, "ДОЧКА", "Дочка", false);
+    assert_eq!(
+        replace::apply(&mut conn, &f.lib, &all, &s, now(), &mut tick)
+            .unwrap()
+            .changed,
+        1
+    );
+    let s = spec(ReplaceField::Title, "нет такого текста", "x", false);
+    assert_eq!(
+        replace::apply(&mut conn, &f.lib, &all, &s, now(), &mut tick)
+            .unwrap()
+            .changed,
+        0
+    );
+    // Пустое название не записывается.
+    let s = spec(ReplaceField::Title, ".*", "", true);
+    assert!(
+        f.lib
+            .read(|c| replace::preview(c, &all, &s))
+            .unwrap()
+            .iter()
+            .all(|p| p.before == p.after)
+    );
+    assert_eq!(
+        replace::apply(&mut conn, &f.lib, &all, &s, now(), &mut tick)
+            .unwrap()
+            .changed,
+        0
+    );
+
+    // Автор: замена в каждом имени отдельно, папки книг переносятся.
+    let s = spec(ReplaceField::Authors, "Пушкин", "Пушкин-Старший", false);
+    let id = f.one("author:пушкин");
+    replace::apply(&mut conn, &f.lib, &[id], &s, now(), &mut tick).unwrap();
+    let d = f.details(id);
+    assert!(
+        d.authors.iter().any(|a| a.ends_with(" Пушкин-Старший")),
+        "{:?}",
+        d.authors
+    );
+    assert!(d.path.contains("Пушкин-Старший"), "{}", d.path);
+    assert!(f.lib.book_dir(&d.path).is_dir());
+
+    // Свой столбец и группы регулярного выражения.
+    let column = custom::create(
+        &mut conn,
+        &ColumnDef {
+            label: "полка".into(),
+            name: "Полка".into(),
+            kind: ColumnKind::Text,
+            values: vec![],
+        },
+    )
+    .unwrap();
+    for (i, &book) in all.iter().enumerate() {
+        let custom = HashMap::from([(column.id, serde_json::json!(format!("Шкаф {i}")))]);
+        f.update(
+            book,
+            BookChanges {
+                custom,
+                ..BookChanges::default()
+            },
+        )
+        .unwrap();
+    }
+    let s = spec(
+        ReplaceField::Custom(column.id),
+        r"Шкаф (\d+)",
+        "Полка $1",
+        true,
+    );
+    assert_eq!(
+        replace::apply(&mut conn, &f.lib, &all, &s, now(), &mut tick)
+            .unwrap()
+            .changed,
+        all.len()
+    );
+    assert_eq!(f.count("#полка:\"=полка 0\""), 1);
+    assert_eq!(f.count("#полка:шкаф"), 0);
+
+    assert!(matches!(
+        f.lib
+            .read(|c| replace::preview(c, &all, &spec(ReplaceField::Title, "(", "", true))),
+        Err(Error::InvalidRegex(_))
+    ));
+}
+
+fn regex_escape(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if "\\.+*?()|[]{}^$".contains(c) {
+                format!("\\{c}")
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
 }

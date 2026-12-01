@@ -181,6 +181,7 @@ export const ru = {
     titles: {
       bulkEdit: 'Изменение книг',
       catalogRename: 'Переименование',
+      bulkReplace: 'Поиск и замена',
       catalogRemove: 'Удаление из книг',
       other: 'Задание',
     } as Record<string, string>,
@@ -374,6 +375,37 @@ export const ru = {
     FBZ: 'FB2.ZIP',
   } as Record<string, string>,
 
+  replace: {
+    valuesTab: 'Значения',
+    tab: 'Поиск и замена',
+    field: 'Поле',
+    find: 'Найти',
+    replace: 'Заменить на',
+    regex: 'Регулярное выражение',
+    caseSensitive: 'Учитывать регистр',
+    regexHint: 'В замене $1, $2 — найденные группы. В авторах и тегах замена идёт в каждом значении отдельно.',
+    empty: 'Введите, что искать',
+    previewTitle: (changed: number, shown: number, total: number) =>
+      total > shown
+        ? `Изменится ${num(changed)} из первых ${num(shown)} ${booksGenitive(shown)}`
+        : `Изменится ${num(changed)} из ${num(shown)} ${booksGenitive(shown)}`,
+    book: 'Книга',
+    before: 'Было',
+    after: 'Станет',
+    unchanged: 'без изменений',
+    apply: 'Заменить',
+    fields: {
+      title: 'Название',
+      authors: 'Авторы',
+      series: 'Серия',
+      tags: 'Теги',
+      publisher: 'Издатель',
+      language: 'Язык',
+      description: 'Описание',
+      isbn: 'ISBN',
+    },
+  },
+
   customColumns: {
     title: 'Свои столбцы',
     add: 'Добавить столбец',
@@ -424,6 +456,7 @@ export const ru = {
   /** Тексты ошибок ядра по их коду (src-tauri/src/error.rs). */
   errors: {
     label_taken: 'Столбец с таким именем для поиска уже есть',
+    invalid_regex: 'Ошибка в регулярном выражении',
     db: 'Ошибка базы данных',
     io: 'Ошибка чтения или записи файла',
     invalid_book: 'Файл повреждён или это не книга',

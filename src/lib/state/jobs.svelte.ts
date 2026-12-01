@@ -22,7 +22,8 @@ export function summary(job: JobInfo): string {
   if (job.state === 'cancelled') return t.jobs.cancelled(title);
   if (job.state === 'failed') return t.jobs.failed(title, errorText(job.error));
   switch (job.kind) {
-    case 'bulkEdit': {
+    case 'bulkEdit':
+    case 'bulkReplace': {
       const result = job.result as EditResult;
       return result.notMoved > 0 ? t.editor.notMoved(result.notMoved) : t.editor.bulkDone(result.changed);
     }

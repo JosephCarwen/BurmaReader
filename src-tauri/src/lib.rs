@@ -50,6 +50,8 @@ pub fn run() {
             commands::create_custom_column,
             commands::update_custom_column,
             commands::remove_custom_column,
+            commands::replace_preview,
+            commands::replace_in_books,
             commands::import_books,
             commands::cancel_import,
             commands::delete_books,
