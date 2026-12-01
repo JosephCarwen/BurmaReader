@@ -17,6 +17,8 @@
   import { readerApi } from './api';
   import ReaderSettings from './ReaderSettings.svelte';
   import { applyTheme, settings } from './settings.svelte';
+
+  const clockFormat = new Intl.DateTimeFormat(t.locale, { hour: '2-digit', minute: '2-digit' });
   import { reader } from './state.svelte';
   import TocTree from './TocTree.svelte';
 
@@ -42,6 +44,16 @@
   $effect(() => {
     applyTheme();
     if (!reader.loading) void readerApi.setLook(reader.look).catch(() => {});
+  });
+
+  const status = $derived(settings.values.status);
+  const remaining = $derived(reader.remaining);
+  let now = $state(new Date());
+  $effect(() => {
+    if (!status.clock) return;
+    now = new Date();
+    const timer = setInterval(() => (now = new Date()), 15_000);
+    return () => clearInterval(timer);
   });
 
   const fraction = $derived(reader.location?.fraction ?? 0);
@@ -95,6 +107,7 @@
   }
 
   function closeOverlays(e: MouseEvent) {
+    reader.session.input();
     const target = e.target as Element;
     if (reader.settingsOpen && !target.closest('.settings-anchor')) reader.settingsOpen = false;
     if (reader.panel && !target.closest('.panel, .contents-toggle')) reader.panel = null;
@@ -197,24 +210,43 @@
     <button class="icon-button" title={t.reader.prev} aria-label={t.reader.prev} disabled={!reader.location} onclick={reader.goLeft}>
       <ChevronLeft size={18} />
     </button>
-    <span class="chapter" title={chapter}>{chapter}</span>
-    <input
-      class="progress"
-      type="range"
-      min="0"
-      max="1000"
-      step="1"
-      aria-label={t.reader.position}
-      disabled={!reader.location}
-      value={Math.round(shown * 1000)}
-      oninput={onSlider}
-      onchange={onSliderDone}
-    />
-    <span class="where">
-      {#if reader.fixedLayout && section}
-        {t.reader.pageOf(section.current + 1, section.total)}
-      {:else}
-        {t.reader.percent(shown)}
+    {#if status.chapter}
+      <span class="chapter" class:wide={!status.slider} title={chapter}>{chapter}</span>
+    {/if}
+    {#if status.slider}
+      <input
+        class="progress"
+        type="range"
+        min="0"
+        max="1000"
+        step="1"
+        aria-label={t.reader.position}
+        disabled={!reader.location}
+        value={Math.round(shown * 1000)}
+        oninput={onSlider}
+        onchange={onSliderDone}
+      />
+    {:else}
+      <span class="spacer"></span>
+    {/if}
+    <span class="status">
+      {#if status.chapterTime && remaining && remaining.chapter !== null && reader.toc.length}
+        <span title={t.reader.chapterLeftHint}>{t.reader.chapterLeft(t.reader.duration(remaining.chapter))}</span>
+      {/if}
+      {#if status.bookTime && remaining}
+        <span title={t.reader.bookLeftHint}>{t.reader.bookLeft(t.reader.duration(remaining.book))}</span>
+      {/if}
+      {#if status.position}
+        <span class="where">
+          {#if reader.fixedLayout && section}
+            {t.reader.pageOf(section.current + 1, section.total)}
+          {:else}
+            {t.reader.percent(shown)}
+          {/if}
+        </span>
+      {/if}
+      {#if status.clock}
+        <span>{clockFormat.format(now)}</span>
       {/if}
     </span>
     <button class="icon-button" title={t.reader.next} aria-label={t.reader.next} disabled={!reader.location} onclick={reader.goRight}>
@@ -399,12 +431,27 @@
     accent-color: var(--accent);
   }
 
-  .where {
+  .chapter.wide {
+    flex: 1;
+    max-width: none;
+  }
+
+  .spacer {
+    flex: 1;
+  }
+
+  .status {
+    display: flex;
     flex: none;
+    gap: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: var(--text-muted);
+  }
+
+  .where {
     min-width: 44px;
     text-align: right;
-    font-variant-numeric: tabular-nums;
-    color: var(--text-muted);
   }
 
   /* В полноэкранном режиме панели прячутся и появляются при наведении у края. */

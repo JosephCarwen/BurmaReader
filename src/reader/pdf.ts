@@ -10,6 +10,7 @@ import type * as PdfJs from 'pdfjs-dist';
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import type { Book, FixedPage, TocItem } from '../../vendor/foliate-js/types';
 import { bookUrl, type BookRef, type ReaderBook } from './api';
+import { PDF_PAGE_SIZE } from './progress';
 
 type PdfLib = typeof PdfJs;
 
@@ -303,7 +304,7 @@ export async function makePdf(info: ReaderBook): Promise<Book> {
     toc,
     sections: Array.from({ length: pdf.numPages }, (_, index) => ({
       id: index,
-      size: 1000,
+      size: PDF_PAGE_SIZE,
       load: async (): Promise<FixedPage> => {
         const page = await getPage(index);
         let src = urls.get(index);

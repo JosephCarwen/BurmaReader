@@ -9,8 +9,11 @@ import { t } from '../lib/i18n';
 import { isApiError } from '../lib/api';
 import { readerApi, type Bookmark, type BookFormat, type BookRef, type ReaderBook, type ReadingProgress } from './api';
 import { BookLoadError, openBook } from './book';
+import type { Book } from '../../vendor/foliate-js/types';
+import { BookMap, unitsPerMinute } from './progress';
+import { SessionTracker, type Turn } from './session';
 import { preloadPdf } from './pdf';
-import { bookStyles, settings, type ReaderSettings, type ThemeColors } from './settings.svelte';
+import { bookStyles, layoutKey, settings, type ReaderSettings, type ThemeColors } from './settings.svelte';
 
 /** Позиция сохраняется, когда чтение замерло на это время (и при закрытии окна). */
 const SAVE_DELAY_MS = 400;
@@ -22,6 +25,9 @@ const WIDE_FACTOR = 1.6;
 const PAGE_WAIT_MS = 1000;
 /** Сколько ждать сохранения позиции при закрытии окна. */
 const CLOSE_WAIT_MS = 600;
+/** Сдвиг вперёд больше стольких страниц (и больше MIN_JUMP единиц размера) — переход, а не чтение. */
+const MAX_TURN_PAGES = 3;
+const MIN_JUMP = 12_000;
 
 /** Отметки времени открытия (performance.now(), мс) — для замеров. */
 export interface Timings {
@@ -82,11 +88,20 @@ class ReaderState {
     });
   });
 
+  /** Объём книги и границы глав (оставшееся время). */
+  map = $state.raw<BookMap | null>(null);
+  /** Растёт, когда уточняются границы глав. */
+  mapVersion = $state(0);
+  /** Знаков в единице размера на видимой странице. */
+  pageRatio = $state<number | null>(null);
+  readonly session = new SessionTracker(this.ref);
+
   view: View | null = null;
   /** Вызывается для каждого загруженного документа книги (обработчики клавиш и мыши). */
   onDocument: ((doc: Document) => void) | null = null;
   timings: Timings = { script: 0 };
-  #applied: { s: ReaderSettings; colors: ThemeColors; columns: number } | null = null;
+  /** Применённые настройки вёрстки (layoutKey, цвета, колонки). */
+  #applied: { key: string; colors: ThemeColors; columns: number } | null = null;
   #info: Promise<ReaderBook> | null = null;
   /** Приставка позиций: у FB2 позиция привязана к версии разметки (см. fb2_html.rs). */
   #prefix = '';
@@ -94,6 +109,11 @@ class ReaderState {
   #pending: ReadingProgress | null = null;
   #saved: string | null = null;
   #saving: Promise<void> = Promise.resolve();
+  #book: Book | null = null;
+  /** Что сейчас делает читатель: листает (засчитывается) или переходит (нет). */
+  #intent: 'turn' | 'jump' | null = null;
+  /** Видимая страница: начало и размер в единицах размера, знаков на ней. */
+  #page: { start: number; units: number; chars: number } | null = null;
 
   /** Запросы, которые не зависят от интерфейса, — сразу, до монтирования. */
   start(scriptStart: number): void {
@@ -116,13 +136,20 @@ class ReaderState {
       this.bookmarks = info.bookmarks;
       this.#saved = info.progress?.position ?? null;
       const book = await openBook(info);
+      this.#book = book;
+      this.map = new BookMap(book);
+      this.session.bookUnits = this.map.total;
+      this.session.percent = info.progress?.percent ?? 0;
       this.timings.parsed = performance.now();
       performance.mark('parsed');
 
       const view = document.createElement('foliate-view');
       this.view = view;
       view.addEventListener('relocate', (e) => this.#onRelocate(e.detail));
-      view.addEventListener('load', (e) => this.onDocument?.(e.detail.doc));
+      view.addEventListener('load', (e) => {
+        this.onDocument?.(e.detail.doc);
+        this.#refine(e.detail.doc, e.detail.index);
+      });
       view.history.addEventListener('index-change', () => {
         this.canGoBack = view.history.canGoBack;
         this.canGoForward = view.history.canGoForward;
@@ -152,6 +179,72 @@ class ReaderState {
     this.loading = false;
     await tick();
     await this.#show();
+    void this.#initMap();
+  }
+
+  /** Границы глав — после показа окна. Уже загруженные разделы уточняются сразу. */
+  async #initMap(): Promise<void> {
+    const map = this.map;
+    const book = this.#book;
+    if (!map || !book) return;
+    await map.init(book);
+    for (const { doc, index } of this.view?.renderer.getContents() ?? []) {
+      if (index !== undefined) map.refine(book, doc, index);
+    }
+    this.mapVersion++;
+  }
+
+  /** Раздел загружен: места глав в нём — когда окно свободно. */
+  #refine(doc: Document, index: number): void {
+    const map = this.map;
+    const book = this.#book;
+    if (!map?.ready || !book) return;
+    requestIdleCallback(
+      () => {
+        if (map.refine(book, doc, index)) this.mapVersion++;
+      },
+      { timeout: 1000 },
+    );
+  }
+
+  /** Оставшееся время до конца главы и книги, минуты (глава — null, пока не известны её границы). */
+  get remaining(): { chapter: number | null; book: number } | null {
+    void this.mapVersion;
+    const map = this.map;
+    const location = this.location;
+    const info = this.info;
+    if (!map || !location || !info || map.total <= 0) return null;
+    const perMinute = unitsPerMinute(info.speed, this.session.totals(), this.fixedLayout, this.pageRatio);
+    const start = map.pageStart(location);
+    return {
+      chapter: map.ready ? (map.chapterEnd(start) - start) / perMinute : null,
+      book: (map.total - start) / perMinute,
+    };
+  }
+
+  /**
+   * Новое место — в сессию чтения. Пролистанное вперёд листанием (или прокруткой) засчитывается:
+   * пройденные единицы размера и знаки страницы, которую дочитали; переходы — нет.
+   */
+  #track(detail: Location): void {
+    const map = this.map;
+    if (!map || map.total <= 0) return;
+    const start = map.pageStart(detail);
+    const units = map.pageEnd(detail) - start;
+    const chars = detail.range ? detail.range.toString().replace(/\s+/g, ' ').trim().length : 0;
+    if (chars > 0 && units > 0) this.pageRatio = chars / units;
+    let turn: Turn | null = null;
+    const last = this.#page;
+    if (last) {
+      const delta = start - last.start;
+      const scrolled = !this.fixedLayout && settings.values.flow === 'scrolled';
+      const intended = this.#intent === 'turn' || (scrolled && this.#intent === null);
+      if (intended && delta > 0 && delta <= Math.max(MAX_TURN_PAGES * last.units, MIN_JUMP)) {
+        turn = { units: delta, chars: scrolled || !last.chars ? delta * (this.pageRatio ?? 0) : last.chars };
+      }
+    }
+    this.#page = { start, units, chars };
+    this.session.moved(detail.fraction ?? 0, turn);
   }
 
   async #show(): Promise<void> {
@@ -196,8 +289,9 @@ class ReaderState {
     if (!view || !renderer) return;
     const columns = s.columns === 2 && view.clientWidth >= s.maxWidth * WIDE_FACTOR ? 2 : 1;
     // Те же настройки повторно не применяются: это перевёрстка раздела.
-    if (this.#applied?.s === s && this.#applied.colors === colors && this.#applied.columns === columns) return;
-    this.#applied = { s, colors, columns };
+    const key = layoutKey(s);
+    if (this.#applied?.key === key && this.#applied.colors === colors && this.#applied.columns === columns) return;
+    this.#applied = { key, colors, columns };
     if (this.view?.isFixedLayout) {
       renderer.setAttribute('zoom', s.zoom);
       return;
@@ -219,16 +313,21 @@ class ReaderState {
 
   #onRelocate(detail: Location): void {
     this.location = detail;
+    this.#track(detail);
     const position = detail.cfi ? this.#prefix + detail.cfi : null;
     if (position && position !== this.#saved) {
       this.#pending = { position, percent: detail.fraction ?? 0 };
       clearTimeout(this.#saveTimer);
-      this.#saveTimer = setTimeout(() => void this.flush(), SAVE_DELAY_MS);
+      this.#saveTimer = setTimeout(() => void this.#flushProgress(), SAVE_DELAY_MS);
     }
   }
 
-  /** Сохраняет позицию сразу (если она изменилась). */
+  /** Сохраняет позицию и сессию чтения сразу. */
   flush(): Promise<void> {
+    return Promise.all([this.#flushProgress(), this.session.flush()]).then(() => {});
+  }
+
+  #flushProgress(): Promise<void> {
     clearTimeout(this.#saveTimer);
     const progress = this.#pending;
     this.#pending = null;
@@ -245,20 +344,31 @@ class ReaderState {
     return this.#saving;
   }
 
-  // Навигация.
-  next = () => void this.view?.next();
-  prev = () => void this.view?.prev();
-  goLeft = () => void this.view?.goLeft();
-  goRight = () => void this.view?.goRight();
-  back = () => this.view?.history.back();
-  forward = () => this.view?.history.forward();
-  goTo = (target: string) => void this.view?.goTo(target);
+  // Навигация: листание засчитывается как чтение, переходы — нет.
+  async #go(intent: 'turn' | 'jump', go: () => Promise<unknown> | void | undefined): Promise<void> {
+    this.#intent = intent;
+    try {
+      await go();
+    } finally {
+      if (this.#intent === intent) this.#intent = null;
+    }
+  }
+  turnPage = (forward: boolean, distance?: number) =>
+    this.#go('turn', () => (forward ? this.view?.next(distance) : this.view?.prev(distance)));
+  next = () => void this.turnPage(true);
+  prev = () => void this.turnPage(false);
+  goLeft = () => void this.#go('turn', () => this.view?.goLeft());
+  goRight = () => void this.#go('turn', () => this.view?.goRight());
+  back = () => void this.#go('jump', () => this.view?.history.back());
+  forward = () => void this.#go('jump', () => this.view?.history.forward());
+  goTo = (target: string) => void this.#go('jump', () => this.view?.goTo(target));
   goToBookmark = (bookmark: Bookmark) => {
     const cfi = this.decode(bookmark.position);
     if (cfi) this.goTo(cfi);
     else this.goToFraction(bookmark.percent);
   };
-  goToFraction = (fraction: number) => void this.view?.goToFraction(Math.min(1, Math.max(0, fraction)));
+  goToFraction = (fraction: number) =>
+    void this.#go('jump', () => this.view?.goToFraction(Math.min(1, Math.max(0, fraction))));
 
   /** Закладка на текущей странице: убрать, если есть, иначе добавить. */
   async toggleBookmark(): Promise<void> {
@@ -321,7 +431,10 @@ export const reader = new ReaderState();
   error: () => reader.error,
   goToFraction: (fraction: number) => reader.view?.goToFraction(fraction),
   next: () => reader.view?.next(),
+  turn: (forward = true) => reader.turnPage(forward),
   view: () => reader.view,
   flush: () => reader.flush(),
+  session: () => reader.session.totals(),
+  remaining: () => reader.remaining,
   close: () => getCurrentWindow().close(),
 };

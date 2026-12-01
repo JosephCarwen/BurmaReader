@@ -35,15 +35,15 @@ function scrollsInside(deltaY: number): boolean {
 }
 
 async function turn(forward: boolean): Promise<void> {
+  await reader.turnPage(forward);
   const view = reader.view;
-  if (!view) return;
-  await (forward ? view.next() : view.prev());
-  if (reader.fixedLayout && settings.values.zoom === 'fit-width') {
+  if (view && reader.fixedLayout && settings.values.zoom === 'fit-width') {
     view.renderer.scrollTop = forward ? 0 : view.renderer.scrollHeight;
   }
 }
 
 export function onWheel(e: WheelEvent): void {
+  reader.session.input();
   if (e.ctrlKey) {
     e.preventDefault();
     if (!reader.fixedLayout) changeFontSize(e.deltaY < 0 ? 1 : -1);
@@ -61,6 +61,7 @@ export function onWheel(e: WheelEvent): void {
 }
 
 export function onKey(e: KeyboardEvent): void {
+  reader.session.input();
   const target = e.target as Element | null;
   if (e.key === 'Escape') {
     if (reader.settingsOpen) reader.settingsOpen = false;
@@ -130,12 +131,12 @@ export function onKey(e: KeyboardEvent): void {
       reader.goRight();
       break;
     case 'ArrowUp':
-      if (scrolled) void reader.view?.prev(ARROW_SCROLL);
+      if (scrolled) void reader.turnPage(false, ARROW_SCROLL);
       else if (!scrollsInside(-1)) void turn(false);
       else return;
       break;
     case 'ArrowDown':
-      if (scrolled) void reader.view?.next(ARROW_SCROLL);
+      if (scrolled) void reader.turnPage(true, ARROW_SCROLL);
       else if (!scrollsInside(1)) void turn(true);
       else return;
       break;
@@ -156,6 +157,7 @@ export function onKey(e: KeyboardEvent): void {
 
 /** Боковые кнопки мыши — назад и вперёд по переходам. */
 export function onMouseUp(e: MouseEvent): void {
+  reader.session.input();
   if (e.button === 3) reader.back();
   else if (e.button === 4) reader.forward();
   else return;
@@ -182,6 +184,7 @@ export function attachDocument(doc: Document): void {
   doc.addEventListener('keydown', onKey);
   doc.addEventListener('wheel', onWheel, { passive: false });
   doc.addEventListener('mouseup', onMouseUp);
+  doc.addEventListener('pointerdown', () => reader.session.input());
   doc.addEventListener('click', (e) => {
     // Ссылки foliate-js обрабатывает сам и отменяет действие по умолчанию.
     if (e.defaultPrevented || e.button !== 0) return;

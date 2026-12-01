@@ -3,6 +3,18 @@
 export type ReaderTheme = 'light' | 'sepia' | 'dark';
 export type ThemeChoice = ReaderTheme | 'auto';
 
+/** Что показывать в нижней строке. */
+export interface StatusItems {
+  chapter: boolean;
+  slider: boolean;
+  position: boolean;
+  chapterTime: boolean;
+  bookTime: boolean;
+  clock: boolean;
+}
+
+export const STATUS_ITEMS = ['chapter', 'slider', 'position', 'chapterTime', 'bookTime', 'clock'] as const;
+
 export interface ReaderSettings {
   /** auto — как тема программы (светлая или тёмная). */
   theme: ThemeChoice;
@@ -24,6 +36,7 @@ export interface ReaderSettings {
   flow: 'paginated' | 'scrolled';
   /** Масштаб страниц PDF. */
   zoom: 'fit-page' | 'fit-width';
+  status: StatusItems;
 }
 
 export const DEFAULTS: ReaderSettings = {
@@ -39,6 +52,7 @@ export const DEFAULTS: ReaderSettings = {
   columns: 2,
   flow: 'paginated',
   zoom: 'fit-page',
+  status: { chapter: true, slider: true, position: true, chapterTime: true, bookTime: true, clock: false },
 };
 
 export const LIMITS = {
@@ -95,7 +109,15 @@ function load(): ReaderSettings {
     columns: pick(saved.columns, [1, 2] as const, DEFAULTS.columns),
     flow: pick(saved.flow, ['paginated', 'scrolled'] as const, DEFAULTS.flow),
     zoom: pick(saved.zoom, ['fit-page', 'fit-width'] as const, DEFAULTS.zoom),
+    status: loadStatus(saved.status),
   };
+}
+
+function loadStatus(value: unknown): StatusItems {
+  const saved = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const status = { ...DEFAULTS.status };
+  for (const key of STATUS_ITEMS) if (typeof saved[key] === 'boolean') status[key] = saved[key];
+  return status;
 }
 
 function appIsDark(): boolean {
@@ -137,6 +159,12 @@ export function applyTheme(): void {
   root.dataset.theme = settings.colors.dark ? 'dark' : 'light';
   root.dataset.readerTheme = settings.theme;
   root.style.setProperty('--book-bg', settings.colors.background);
+}
+
+/** Настройки, от которых зависит вёрстка книги (нижняя строка и управление — нет). */
+export function layoutKey(s: ReaderSettings): string {
+  const { status: _status, ...layout } = s;
+  return JSON.stringify(layout);
 }
 
 /**

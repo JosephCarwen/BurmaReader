@@ -308,6 +308,19 @@ export const ru = {
     page: (n: number) => `Страница ${num(n)}`,
     pageOf: (n: number, total: number) => `Страница ${num(n)} из ${num(total)}`,
     percent: (fraction: number) => `${percentFormat.format(fraction)}`,
+    chapterLeft: (time: string) => `глава: ${time}`,
+    bookLeft: (time: string) => `книга: ${time}`,
+    chapterLeftHint: 'Осталось до конца главы при вашей скорости чтения',
+    bookLeftHint: 'Осталось до конца книги при вашей скорости чтения',
+    /** Минуты чтения: «< 1 мин», «12 мин», «1 ч 5 мин», «12 ч». */
+    duration: (minutes: number) => {
+      if (!Number.isFinite(minutes) || minutes < 1) return '< 1 мин';
+      const total = Math.round(minutes);
+      if (total < 60) return `${total} мин`;
+      const hours = Math.floor(total / 60);
+      const rest = total % 60;
+      return rest > 0 && hours < 10 ? `${hours} ч ${rest} мин` : `${num(hours)} ч`;
+    },
     text: {
       theme: 'Тема',
       themeAuto: 'Как в программе',
@@ -336,6 +349,15 @@ export const ru = {
       fitWidth: 'По ширине',
       reset: 'Сбросить',
       close: 'Закрыть',
+      status: 'Нижняя строка',
+      statusItems: {
+        chapter: 'Название главы',
+        slider: 'Ползунок положения',
+        position: 'Процент (у PDF — страница)',
+        chapterTime: 'Время до конца главы',
+        bookTime: 'Время до конца книги',
+        clock: 'Часы',
+      },
     },
   },
 

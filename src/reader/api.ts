@@ -73,6 +73,36 @@ export interface ReaderBook {
   fb2: Fb2Manifest | null;
   progress: ReadingProgress | null;
   bookmarks: Bookmark[];
+  speed: ReadingSpeed;
+}
+
+/**
+ * Скорость чтения (library/reading.rs): эта книга в этом формате и книги того же вида (текст или PDF)
+ * за год. bytes — единицы размера разделов книги (как у foliate-js), мс — время чтения без пауз.
+ */
+export interface ReadingSpeed {
+  bookBytes: number;
+  bookChars: number;
+  bookPages: number;
+  bookMs: number;
+  allChars: number;
+  allPages: number;
+  allMs: number;
+}
+
+/** Сессия чтения для ядра; время — мс от эпохи, все числа целые. */
+export interface SessionData {
+  /** Номер уже сохранённой сессии; null — новая. */
+  id: number | null;
+  startedAt: number;
+  endedAt: number;
+  activeMs: number;
+  startPercent: number;
+  endPercent: number;
+  bytes: number;
+  chars: number;
+  pages: number;
+  bookBytes: number;
 }
 
 /** Какую книгу открыть: из адреса окна (reader.html?library=…&id=…&format=…). */
@@ -104,4 +134,5 @@ export const readerApi = {
     invoke<void>('save_reading_progress', { ...ref, ...progress }),
   addBookmark: (ref: BookRef, bookmark: NewBookmark) => invoke<Bookmark>('add_bookmark', { ...ref, bookmark }),
   removeBookmark: (library: string, bookmark: number) => invoke<void>('remove_bookmark', { library, bookmark }),
+  saveSession: (ref: BookRef, session: SessionData) => invoke<number>('save_reading_session', { ...ref, session }),
 };

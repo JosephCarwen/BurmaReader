@@ -2,7 +2,7 @@
   import Minus from '@lucide/svelte/icons/minus';
   import Plus from '@lucide/svelte/icons/plus';
   import { t } from '../lib/i18n';
-  import { FONTS, LIMITS, settings, type ReaderSettings, type ThemeChoice } from './settings.svelte';
+  import { FONTS, LIMITS, settings, STATUS_ITEMS, type ReaderSettings, type StatusItems, type ThemeChoice } from './settings.svelte';
   import { reader } from './state.svelte';
 
   const s = $derived(settings.values);
@@ -115,6 +115,20 @@
       <label><input type="checkbox" checked={s.hyphenate} onchange={(e) => settings.set({ hyphenate: e.currentTarget.checked })} /> {text.hyphenate}</label>
     </section>
   {/if}
+
+  <section class="checks">
+    <h3>{text.status}</h3>
+    {#each STATUS_ITEMS as key (key)}
+      <label>
+        <input
+          type="checkbox"
+          checked={s.status[key]}
+          onchange={(e) => settings.set({ status: { ...s.status, [key]: e.currentTarget.checked } as StatusItems })}
+        />
+        {text.statusItems[key]}
+      </label>
+    {/each}
+  </section>
 
   <footer>
     <button class="button" onclick={() => settings.reset()}>{text.reset}</button>
