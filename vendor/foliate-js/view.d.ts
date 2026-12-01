@@ -26,6 +26,9 @@ export interface Renderer extends HTMLElement {
   goTo(target: Resolved | Promise<Resolved>): Promise<void>;
   next(distance?: number): Promise<void>;
   prev(distance?: number): Promise<void>;
+  /** Только у foliate-paginator: соседний раздел книги. */
+  nextSection?(): Promise<void>;
+  prevSection?(): Promise<void>;
   render?(): void;
   focusView?(): void;
   destroy(): void;

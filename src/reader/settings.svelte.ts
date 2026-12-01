@@ -1,4 +1,5 @@
 /** Настройки читалки: общие для всех книг, хранятся в localStorage (видны всем окнам читалки). */
+import { ACTIONS, assignable, DEFAULT_KEYS, DEFAULT_ZONES, ZONE_ACTIONS, type Action, type KeyMap, type ZoneAction } from './controls';
 
 export type ReaderTheme = 'light' | 'sepia' | 'green' | 'dark' | 'black' | 'custom';
 export type ThemeChoice = ReaderTheme | 'auto';
@@ -58,6 +59,12 @@ export interface ReaderSettings {
   /** Масштаб страниц PDF. */
   zoom: 'fit-page' | 'fit-width';
   status: StatusItems;
+  /** Действия щелчка по зонам страницы 3×3, по строкам. */
+  zones: ZoneAction[];
+  keys: KeyMap;
+  /** Колесо мыши листает страницы (в режиме страниц и у PDF). */
+  wheel: boolean;
+  wheelInvert: boolean;
 }
 
 export const DEFAULTS: ReaderSettings = {
@@ -81,6 +88,10 @@ export const DEFAULTS: ReaderSettings = {
   autoHideBars: false,
   zoom: 'fit-page',
   status: { chapter: true, slider: true, position: true, chapterTime: true, bookTime: true, clock: false },
+  zones: [...DEFAULT_ZONES],
+  keys: DEFAULT_KEYS,
+  wheel: true,
+  wheelInvert: false,
 };
 
 export const LIMITS = {
@@ -103,11 +114,12 @@ const WEIGHT_STEP = 0.012;
 export const FONTS = ['Georgia', 'Cambria', 'Constantia', 'Palatino Linotype', 'Times New Roman', 'Segoe UI', 'Calibri', 'Verdana', 'Arial'];
 
 /** Вкладки настроек и их поля (кнопка «Сбросить» сбрасывает вкладку). */
-export type SettingsTab = 'text' | 'page' | 'colors';
+export type SettingsTab = 'text' | 'page' | 'colors' | 'controls';
 export const TAB_FIELDS: Record<SettingsTab, readonly (keyof ReaderSettings)[]> = {
   text: ['font', 'fontSize', 'lineHeight', 'weight', 'indent', 'spacing', 'justify', 'hyphenate'],
   page: ['margin', 'marginY', 'maxWidth', 'columns', 'flow', 'animation', 'autoHideBars', 'zoom', 'status'],
   colors: ['theme', 'custom', 'brightness'],
+  controls: ['zones', 'keys', 'wheel', 'wheelInvert'],
 };
 
 export interface ThemeColors {
@@ -189,7 +201,34 @@ function load(): ReaderSettings {
     autoHideBars: bool(saved.autoHideBars, DEFAULTS.autoHideBars),
     zoom: pick(saved.zoom, ['fit-page', 'fit-width'] as const, DEFAULTS.zoom),
     status: loadStatus(saved.status),
+    zones: loadZones(saved.zones),
+    keys: loadKeys(saved.keys),
+    wheel: bool(saved.wheel, DEFAULTS.wheel),
+    wheelInvert: bool(saved.wheelInvert, DEFAULTS.wheelInvert),
   };
+}
+
+function loadZones(value: unknown): ZoneAction[] {
+  return Array.isArray(value) && value.length === 9 && value.every((v) => ZONE_ACTIONS.includes(v))
+    ? (value as ZoneAction[])
+    : [...DEFAULT_ZONES];
+}
+
+/**
+ * Клавиши: сохранённые списки действий как есть (без повторов), у действий без сохранённого
+ * списка (появившихся позже) — клавиши по умолчанию, если они не заняты.
+ */
+function loadKeys(value: unknown): KeyMap {
+  const saved = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const keys = {} as KeyMap;
+  const used = new Set<string>();
+  const take = (action: Action, list: readonly unknown[]) => {
+    keys[action] = list.filter((k): k is string => typeof k === 'string' && assignable(k) && !used.has(k)).slice(0, 8);
+    for (const k of keys[action]) used.add(k);
+  };
+  for (const action of ACTIONS) if (Array.isArray(saved[action])) take(action, saved[action] as unknown[]);
+  for (const action of ACTIONS) if (!Array.isArray(saved[action])) take(action, DEFAULT_KEYS[action]);
+  return keys;
 }
 
 function loadCustom(value: unknown): CustomColors {
@@ -219,6 +258,10 @@ class SettingsState {
   /** Тема с учётом «как в программе». */
   theme: ReaderTheme = $derived(this.values.theme === 'auto' ? (this.#appDark ? 'dark' : 'light') : this.values.theme);
   colors: ThemeColors = $derived(this.theme === 'custom' ? customTheme(this.values.custom) : THEMES[this.theme]);
+  /** Сочетание клавиш → действие. */
+  keymap: Map<string, Action> = $derived(
+    new Map(ACTIONS.flatMap((action) => this.values.keys[action].map((combo) => [combo, action] as const))),
+  );
 
   constructor() {
     systemDark.addEventListener('change', () => (this.#appDark = appIsDark()));
@@ -232,6 +275,20 @@ class SettingsState {
   set(patch: Partial<ReaderSettings>): void {
     this.values = { ...this.values, ...patch };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(this.values));
+  }
+
+  /** Назначает сочетание действию; у другого действия оно снимается. Возвращает это действие. */
+  assignKey(action: Action, combo: string): Action | null {
+    const previous = ACTIONS.find((a) => a !== action && this.values.keys[a].includes(combo)) ?? null;
+    const keys = {} as KeyMap;
+    for (const a of ACTIONS) keys[a] = this.values.keys[a].filter((k) => k !== combo);
+    keys[action].push(combo);
+    this.set({ keys });
+    return previous;
+  }
+
+  removeKey(action: Action, combo: string): void {
+    this.set({ keys: { ...this.values.keys, [action]: this.values.keys[action].filter((k) => k !== combo) } });
   }
 
   /** Сбрасывает поля (по умолчанию — все). */

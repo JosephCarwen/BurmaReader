@@ -2,11 +2,15 @@
   import X from '@lucide/svelte/icons/x';
   import { fmt, t } from '../lib/i18n';
   import type { Bookmark } from './api';
+  import { keyLabel } from './controls';
+  import { settings } from './settings.svelte';
   import { reader } from './state.svelte';
+
+  const bookmarkKey = $derived(settings.values.keys.bookmark[0]);
 </script>
 
 {#if reader.bookmarks.length === 0}
-  <p class="empty muted">{t.reader.noBookmarks}</p>
+  <p class="empty muted">{t.reader.noBookmarks(bookmarkKey ? keyLabel(bookmarkKey) : null)}</p>
 {:else}
   <ul class="list">
     {#each reader.bookmarks as bookmark (bookmark.id)}

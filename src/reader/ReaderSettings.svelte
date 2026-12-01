@@ -1,6 +1,9 @@
 <script lang="ts">
   import Minus from '@lucide/svelte/icons/minus';
   import Plus from '@lucide/svelte/icons/plus';
+  import X from '@lucide/svelte/icons/x';
+  import { ACTIONS, assignable, comboOf, keyLabel, ZONE_ACTIONS, type Action, type ZoneAction } from './controls';
+  import { withKey } from './input';
   import { t } from '../lib/i18n';
   import {
     contrast,
@@ -25,7 +28,9 @@
   const text = t.reader.text;
   const decimal = new Intl.NumberFormat(t.locale, { maximumFractionDigits: 2 });
 
-  const tabs = $derived<SettingsTab[]>(reader.fixedLayout ? ['page', 'colors'] : ['text', 'page', 'colors']);
+  const tabs = $derived<SettingsTab[]>(
+    reader.fixedLayout ? ['page', 'colors', 'controls'] : ['text', 'page', 'colors', 'controls'],
+  );
   const tab = $derived(tabs.includes(reader.settingsTab) ? reader.settingsTab : tabs[0]);
 
   $effect(() => {
@@ -79,6 +84,45 @@
   function setCustom(key: keyof CustomColors, value: string) {
     settings.set({ custom: { ...s.custom, [key]: value.toLowerCase() } });
   }
+
+  function setZone(index: number, action: ZoneAction) {
+    settings.set({ zones: s.zones.map((zone, i) => (i === index ? action : zone)) });
+  }
+
+  /** Действие, которому записывается клавиша (следующее нажатие). */
+  let capturing = $state<Action | null>(null);
+  /** Клавиша перешла от другого действия — сказать об этом. */
+  let moved = $state<{ combo: string; from: Action } | null>(null);
+
+  function capture(action: Action) {
+    stopCapture();
+    moved = null;
+    capturing = action;
+    window.addEventListener('keydown', onCaptureKey, true);
+  }
+
+  function stopCapture() {
+    capturing = null;
+    window.removeEventListener('keydown', onCaptureKey, true);
+  }
+
+  /** Нажатие при записи не доходит до читалки; Esc отменяет запись, одни модификаторы — ждём клавишу. */
+  function onCaptureKey(e: KeyboardEvent) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape') {
+      stopCapture();
+      return;
+    }
+    const combo = comboOf(e);
+    const action = capturing;
+    if (!combo || !action || !assignable(combo)) return;
+    const from = settings.assignKey(action, combo);
+    moved = from ? { combo, from } : null;
+    stopCapture();
+  }
+
+  $effect(() => stopCapture);
 </script>
 
 <div class="panel" role="dialog" aria-label={t.reader.settings}>
@@ -112,11 +156,11 @@
       <section class="row">
         <h3>{text.fontSize}</h3>
         <div class="stepper">
-          <button class="icon-button" title={text.smaller} aria-label={text.smaller} onclick={() => step('fontSize', -1)}>
+          <button class="icon-button" title={withKey(text.smaller, 'fontSmaller')} aria-label={text.smaller} onclick={() => step('fontSize', -1)}>
             <Minus size={14} />
           </button>
           <span class="value">{s.fontSize}</span>
-          <button class="icon-button" title={text.larger} aria-label={text.larger} onclick={() => step('fontSize', 1)}>
+          <button class="icon-button" title={withKey(text.larger, 'fontBigger')} aria-label={text.larger} onclick={() => step('fontSize', 1)}>
             <Plus size={14} />
           </button>
         </div>
@@ -234,6 +278,64 @@
             {text.statusItems[key]}
           </label>
         {/each}
+      </section>
+    {:else if tab === 'controls'}
+      <section>
+        <h3>{text.zones}</h3>
+        <div class="zones">
+          {#each s.zones as zone, i (i)}
+            <select
+              class="field zone"
+              aria-label={text.zoneLabel(text.zoneNames[i])}
+              title={text.zoneLabel(text.zoneNames[i])}
+              value={zone}
+              onchange={(e) => setZone(i, e.currentTarget.value as ZoneAction)}
+            >
+              {#each ZONE_ACTIONS as action (action)}
+                <option value={action}>{text.actionsShort[action]}</option>
+              {/each}
+            </select>
+          {/each}
+        </div>
+      </section>
+
+      <section class="checks">
+        <h3>{text.wheel}</h3>
+        <label><input type="checkbox" checked={s.wheel} onchange={(e) => settings.set({ wheel: e.currentTarget.checked })} /> {text.wheelTurns}</label>
+        <label>
+          <input type="checkbox" checked={s.wheelInvert} disabled={!s.wheel} onchange={(e) => settings.set({ wheelInvert: e.currentTarget.checked })} />
+          {text.wheelInvert}
+        </label>
+      </section>
+
+      <section>
+        <h3>{text.keys}</h3>
+        {#if moved}
+          <p class="note">{text.keyMoved(keyLabel(moved.combo), text.actions[moved.from])}</p>
+        {/if}
+        <ul class="keys">
+          {#each ACTIONS as action (action)}
+            <li>
+              <span class="action">{text.actions[action]}</span>
+              <span class="combos">
+                {#each s.keys[action] as combo (combo)}
+                  <button class="combo" title={text.removeKey} aria-label={text.removeKeyLabel(keyLabel(combo))} onclick={() => settings.removeKey(action, combo)}>
+                    {keyLabel(combo)}<X size={11} />
+                  </button>
+                {/each}
+                <button
+                  class="combo add"
+                  class:capturing={capturing === action}
+                  title={text.addKeyHint}
+                  aria-label={text.addKey(text.actions[action])}
+                  onclick={() => (capturing === action ? stopCapture() : capture(action))}
+                >
+                  {capturing === action ? text.pressKey : '+'}
+                </button>
+              </span>
+            </li>
+          {/each}
+        </ul>
       </section>
     {:else}
       <section>
@@ -436,6 +538,81 @@
   .note {
     font-size: 12px;
     color: var(--text-muted);
+  }
+
+  .zones {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--book-bg);
+  }
+
+  .zone {
+    min-width: 0;
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+
+  .keys {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .keys li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .action {
+    min-width: 0;
+    font-size: 12px;
+  }
+
+  .combos {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 3px;
+    max-width: 60%;
+  }
+
+  .combo {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    min-height: 22px;
+    padding: 0 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    background: var(--surface-alt, var(--surface));
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .combo:hover {
+    border-color: var(--accent);
+  }
+
+  .combo.add {
+    color: var(--text-muted);
+  }
+
+  .combo.capturing {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+    color: var(--text);
   }
 
   .note.warn {

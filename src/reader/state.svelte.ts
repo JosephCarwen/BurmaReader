@@ -53,6 +53,10 @@ function refFromUrl(): BookRef {
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Пункты оглавления подряд, с вложенными. */
+const flattenToc = (items: TocItem[]): TocItem[] =>
+  items.flatMap((item) => [item, ...(item.subitems ? flattenToc(item.subitems) : [])]);
+
 /** Позиция CFI внутри видимого диапазона страницы (у PDF — та же страница). */
 function onPage(position: string, location: Location): boolean {
   try {
@@ -82,6 +86,10 @@ class ReaderState {
   fullscreen = $state(false);
   /** Панели показаны, хотя должны прятаться (полный экран или «прятать панели»); листание прячет их. */
   barsShown = $state(false);
+  /** Панели прячутся: в полноэкранном режиме или по настройке. */
+  get immersive(): boolean {
+    return this.fullscreen || settings.values.autoHideBars;
+  }
   /** Шрифты Windows для настроек; null — ещё не загружены. */
   systemFonts = $state.raw<string[] | null>(null);
   /** Закладки на текущей странице. */
@@ -378,6 +386,22 @@ class ReaderState {
   back = () => void this.#go('jump', () => this.view?.history.back());
   forward = () => void this.#go('jump', () => this.view?.history.forward());
   goTo = (target: string) => void this.#go('jump', () => this.view?.goTo(target));
+  /** Следующая и предыдущая глава — по оглавлению; без оглавления — соседний раздел книги. */
+  nextChapter = () => this.#chapter(1);
+  prevChapter = () => this.#chapter(-1);
+
+  #chapter(direction: 1 | -1): void {
+    const items = flattenToc(this.toc).filter((item) => item.href);
+    const current = this.location?.tocItem?.id;
+    const index = items.findIndex((item) => item.id === current);
+    const target = index === -1 ? (direction > 0 && this.location ? items[0] : undefined) : items[index + direction];
+    this.barsShown = false;
+    if (target) this.goTo(target.href);
+    else {
+      const renderer = this.view?.renderer;
+      void this.#go('jump', () => (direction > 0 ? renderer?.nextSection?.() : renderer?.prevSection?.()));
+    }
+  }
   goToBookmark = (bookmark: Bookmark) => {
     const cfi = this.decode(bookmark.position);
     if (cfi) this.goTo(cfi);

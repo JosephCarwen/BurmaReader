@@ -1,4 +1,8 @@
-/** Клавиши, колесо мыши и щелчки по краям страницы. Обработчики висят и на окне, и на документах книги. */
+/**
+ * Клавиши, колесо мыши и щелчки по странице — действия по настройкам (controls.ts).
+ * Обработчики висят и на окне, и на документах книги.
+ */
+import { keyLabel, comboOf, type Action, type ZoneAction } from './controls';
 import { DEFAULTS, LIMITS, settings } from './settings.svelte';
 import { reader } from './state.svelte';
 
@@ -8,11 +12,11 @@ const WHEEL_STEP = 60;
 const WHEEL_PAUSE_MS = 250;
 /** Шаг стрелок вверх и вниз в режиме прокрутки, px. */
 const ARROW_SCROLL = 80;
-/** Доля ширины слева и справа, щелчок по которой листает страницы. */
-const EDGE = 0.25;
 
 let wheelSum = 0;
 let wheelPausedUntil = 0;
+/** Нажатие закрыло настройки или оглавление: щелчок после него страницу не листает. */
+let swallowClick = false;
 
 const paginated = () => reader.fixedLayout || settings.values.flow === 'paginated';
 
@@ -24,6 +28,12 @@ export function changeFontSize(direction: 1 | -1): void {
 export function togglePanel(panel: 'toc' | 'bookmarks'): void {
   reader.panel = reader.panel === panel ? null : panel;
   reader.settingsOpen = false;
+}
+
+/** Подсказка с первой клавишей действия: «Назад (Alt+←)». */
+export function withKey(text: string, action: Action): string {
+  const combo = settings.values.keys[action][0];
+  return combo ? `${text} (${keyLabel(combo)})` : text;
 }
 
 /** PDF по ширине: страница прокручивается сама, листаем только у её края. */
@@ -42,6 +52,78 @@ async function turn(forward: boolean): Promise<void> {
   }
 }
 
+/**
+ * Выполняет действие. combo — сочетание, которым его вызвали: стрелки вверх и вниз в режиме
+ * прокрутки сдвигают текст понемногу. false — действие не выполнено (клавиша остаётся браузеру).
+ */
+export function runAction(action: ZoneAction, combo?: string): boolean {
+  switch (action) {
+    case 'none':
+      return false;
+    case 'next':
+    case 'prev': {
+      const forward = action === 'next';
+      if (combo === 'ArrowDown' || combo === 'ArrowUp') {
+        if (!paginated()) {
+          void reader.turnPage(forward, ARROW_SCROLL);
+          return true;
+        }
+        if (scrollsInside(forward ? 1 : -1)) return false;
+      }
+      void turn(forward);
+      return true;
+    }
+    case 'left':
+      reader.goLeft();
+      return true;
+    case 'right':
+      reader.goRight();
+      return true;
+    case 'nextChapter':
+      reader.nextChapter();
+      return true;
+    case 'prevChapter':
+      reader.prevChapter();
+      return true;
+    case 'back':
+      reader.back();
+      return true;
+    case 'forward':
+      reader.forward();
+      return true;
+    case 'toc':
+    case 'bookmarks':
+      togglePanel(action);
+      return true;
+    case 'bookmark':
+      void reader.toggleBookmark();
+      return true;
+    case 'bars':
+      // Панели видны всегда, если они не прячутся.
+      if (!reader.immersive) return false;
+      reader.barsShown = !reader.barsShown;
+      return true;
+    case 'settings':
+      reader.panel = null;
+      reader.settingsOpen = !reader.settingsOpen;
+      return true;
+    case 'fullscreen':
+      void reader.toggleFullscreen();
+      return true;
+    case 'fontBigger':
+    case 'fontSmaller':
+      if (!reader.fixedLayout) changeFontSize(action === 'fontBigger' ? 1 : -1);
+      return true;
+    case 'fontReset':
+      settings.set({ fontSize: DEFAULTS.fontSize });
+      return true;
+    case 'start':
+    case 'end':
+      reader.goToFraction(action === 'start' ? 0 : 1);
+      return true;
+  }
+}
+
 export function onWheel(e: WheelEvent): void {
   reader.session.input();
   if (e.ctrlKey) {
@@ -51,9 +133,11 @@ export function onWheel(e: WheelEvent): void {
   }
   if (!paginated() || scrollsInside(e.deltaY)) return;
   e.preventDefault();
+  if (!settings.values.wheel) return;
   const now = performance.now();
   if (now < wheelPausedUntil) return;
-  wheelSum += Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+  const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+  wheelSum += settings.values.wheelInvert ? -delta : delta;
   if (Math.abs(wheelSum) < WHEEL_STEP) return;
   void turn(wheelSum > 0);
   wheelSum = 0;
@@ -66,93 +150,19 @@ export function onKey(e: KeyboardEvent): void {
   if (e.key === 'Escape') {
     if (reader.settingsOpen) reader.settingsOpen = false;
     else if (reader.panel) reader.panel = null;
+    else if (reader.barsShown) reader.barsShown = false;
     else if (reader.fullscreen) void reader.toggleFullscreen();
     else return;
     e.preventDefault();
     return;
   }
   if (target?.closest?.('input, select, textarea')) return;
-  if (e.key === 'F11') {
-    e.preventDefault();
-    void reader.toggleFullscreen();
-    return;
-  }
-  const ctrl = e.ctrlKey || e.metaKey;
-  if (ctrl && !e.altKey) {
-    switch (e.code) {
-      case 'KeyD':
-        void reader.toggleBookmark();
-        break;
-      case 'KeyT':
-        togglePanel('toc');
-        break;
-      case 'KeyB':
-        togglePanel('bookmarks');
-        break;
-      case 'Equal':
-      case 'NumpadAdd':
-        changeFontSize(1);
-        break;
-      case 'Minus':
-      case 'NumpadSubtract':
-        changeFontSize(-1);
-        break;
-      case 'Digit0':
-      case 'Numpad0':
-        settings.set({ fontSize: DEFAULTS.fontSize });
-        break;
-      case 'Home':
-        reader.goToFraction(0);
-        break;
-      case 'End':
-        reader.goToFraction(1);
-        break;
-      default:
-        return;
-    }
-    e.preventDefault();
-    return;
-  }
-  if (e.altKey) {
-    if (e.key === 'ArrowLeft') reader.back();
-    else if (e.key === 'ArrowRight') reader.forward();
-    else return;
-    e.preventDefault();
-    return;
-  }
+  const combo = comboOf(e);
+  if (!combo) return;
   // Пробел и Enter на кнопке нажимают кнопку.
-  if ((e.key === ' ' || e.key === 'Enter') && target?.closest?.('button')) return;
-  const scrolled = !paginated();
-  switch (e.key) {
-    case 'ArrowLeft':
-      reader.goLeft();
-      break;
-    case 'ArrowRight':
-      reader.goRight();
-      break;
-    case 'ArrowUp':
-      if (scrolled) void reader.turnPage(false, ARROW_SCROLL);
-      else if (!scrollsInside(-1)) void turn(false);
-      else return;
-      break;
-    case 'ArrowDown':
-      if (scrolled) void reader.turnPage(true, ARROW_SCROLL);
-      else if (!scrollsInside(1)) void turn(true);
-      else return;
-      break;
-    case 'PageUp':
-      void turn(false);
-      break;
-    case 'PageDown':
-      void turn(true);
-      break;
-    case ' ':
-      void turn(!e.shiftKey);
-      break;
-    default:
-      return;
-  }
-  e.preventDefault();
+  if ((combo === 'Space' || combo === 'Enter') && target?.closest?.('button')) return;
+  const action = settings.keymap.get(combo);
+  if (action && runAction(action, combo)) e.preventDefault();
 }
 
 /** Боковые кнопки мыши — назад и вперёд по переходам. */
@@ -164,19 +174,40 @@ export function onMouseUp(e: MouseEvent): void {
   e.preventDefault();
 }
 
-/** Щелчок у левого или правого края страницы листает её (x — в координатах окна). */
-function clickEdge(x: number): void {
-  if (!paginated()) return;
+/**
+ * Нажатие мыши вне настроек и оглавления закрывает их. Нажатие по странице, которое их закрыло,
+ * страницу не листает.
+ */
+export function closeOverlays(target: Element | null, onPage: boolean): void {
+  reader.session.input();
+  let closed = false;
+  if (reader.settingsOpen && !target?.closest?.('.settings-anchor')) {
+    reader.settingsOpen = false;
+    closed = true;
+  }
+  if (reader.panel && !target?.closest?.('.panel, .contents-toggle')) {
+    reader.panel = null;
+    closed = true;
+  }
+  swallowClick = closed && onPage;
+}
+
+/** Щелчок по странице: действие зоны 3×3 (x, y — в координатах окна). */
+function clickZone(x: number, y: number): void {
+  if (swallowClick) {
+    swallowClick = false;
+    return;
+  }
   const rect = reader.view?.getBoundingClientRect();
-  if (!rect || rect.width === 0) return;
-  const at = (x - rect.left) / rect.width;
-  if (at < EDGE) reader.goLeft();
-  else if (at > 1 - EDGE) reader.goRight();
+  if (!rect || rect.width === 0 || rect.height === 0) return;
+  const column = Math.min(2, Math.max(0, Math.floor(((x - rect.left) / rect.width) * 3)));
+  const row = Math.min(2, Math.max(0, Math.floor(((y - rect.top) / rect.height) * 3)));
+  runAction(settings.values.zones[row * 3 + column] ?? 'none');
 }
 
 /** Щелчок по полям вокруг текста (вне документа книги). */
 export function onViewClick(e: MouseEvent): void {
-  if (e.button === 0 && e.target === reader.view) clickEdge(e.clientX);
+  if (e.button === 0 && e.target === reader.view) clickZone(e.clientX, e.clientY);
 }
 
 /** Обработчики для каждого загруженного документа книги (раздела или страницы PDF). */
@@ -184,13 +215,18 @@ export function attachDocument(doc: Document): void {
   doc.addEventListener('keydown', onKey);
   doc.addEventListener('wheel', onWheel, { passive: false });
   doc.addEventListener('mouseup', onMouseUp);
-  doc.addEventListener('pointerdown', () => reader.session.input());
+  doc.addEventListener('pointerdown', (e) => closeOverlays(e.target as Element | null, true));
   doc.addEventListener('click', (e) => {
     // Ссылки foliate-js обрабатывает сам и отменяет действие по умолчанию.
     if (e.defaultPrevented || e.button !== 0) return;
     if (!doc.getSelection()?.isCollapsed) return;
     if ((e.target as Element | null)?.closest?.('a, button, input, select, textarea, audio, video')) return;
-    const frame = doc.defaultView?.frameElement;
-    if (frame) clickEdge(frame.getBoundingClientRect().left + e.clientX);
+    // Страницы PDF масштабируются: координаты документа — в координаты окна.
+    const view = doc.defaultView;
+    const frame = view?.frameElement?.getBoundingClientRect();
+    if (!view || !frame) return;
+    const scaleX = view.innerWidth ? frame.width / view.innerWidth : 1;
+    const scaleY = view.innerHeight ? frame.height / view.innerHeight : 1;
+    clickZone(frame.left + e.clientX * scaleX, frame.top + e.clientY * scaleY);
   });
 }

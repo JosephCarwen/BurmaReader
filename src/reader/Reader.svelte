@@ -13,7 +13,7 @@
   import type { TocItem } from '../../vendor/foliate-js/view.js';
   import { t } from '../lib/i18n';
   import BookmarkList from './BookmarkList.svelte';
-  import { attachDocument, onKey, onMouseUp, onViewClick, onWheel, togglePanel } from './input';
+  import { attachDocument, closeOverlays, onKey, onMouseUp, onViewClick, onWheel, togglePanel, withKey } from './input';
   import { readerApi } from './api';
   import ReaderSettings from './ReaderSettings.svelte';
   import { applyTheme, settings } from './settings.svelte';
@@ -47,8 +47,7 @@
   });
 
   const status = $derived(settings.values.status);
-  /** Панели прячутся: в полноэкранном режиме или по настройке. */
-  const immersive = $derived(reader.fullscreen || settings.values.autoHideBars);
+  const immersive = $derived(reader.immersive);
   /** Спрятанные панели видны: их показали, или открыто то, что в них (настройки, оглавление). */
   const barsShown = $derived(reader.barsShown || reader.settingsOpen || reader.panel !== null);
   const dim = $derived((100 - settings.values.brightness) / 100);
@@ -111,32 +110,36 @@
     dragging = null;
   }
 
-  function closeOverlays(e: MouseEvent) {
-    reader.session.input();
-    const target = e.target as Element;
-    if (reader.settingsOpen && !target.closest('.settings-anchor')) reader.settingsOpen = false;
-    if (reader.panel && !target.closest('.panel, .contents-toggle')) reader.panel = null;
+  function onMouseDown(e: MouseEvent) {
+    const target = e.target as Element | null;
+    closeOverlays(target, !!target?.closest?.('.book'));
   }
 </script>
 
-<svelte:window onkeydown={onKey} onmouseup={onMouseUp} onmousedown={closeOverlays} />
+<svelte:window onkeydown={onKey} onmouseup={onMouseUp} onmousedown={onMouseDown} />
 
 <div class="reader" class:immersive class:bars-shown={barsShown}>
   <header class="bar top">
     <div class="group">
       <button
         class="icon-button contents-toggle"
-        title={t.reader.contentsHint}
+        title={withKey(t.reader.contents, 'toc')}
         aria-label={t.reader.contents}
         aria-pressed={reader.panel !== null}
         onclick={() => togglePanel(reader.panel === 'bookmarks' ? 'bookmarks' : 'toc')}
       >
         <PanelLeft size={18} />
       </button>
-      <button class="icon-button" title={t.reader.back} aria-label={t.reader.back} disabled={!reader.canGoBack} onclick={reader.back}>
+      <button class="icon-button" title={withKey(t.reader.back, 'back')} aria-label={t.reader.back} disabled={!reader.canGoBack} onclick={reader.back}>
         <ArrowLeft size={18} />
       </button>
-      <button class="icon-button" title={t.reader.forward} aria-label={t.reader.forward} disabled={!reader.canGoForward} onclick={reader.forward}>
+      <button
+        class="icon-button"
+        title={withKey(t.reader.forward, 'forward')}
+        aria-label={t.reader.forward}
+        disabled={!reader.canGoForward}
+        onclick={reader.forward}
+      >
         <ArrowRight size={18} />
       </button>
     </div>
@@ -145,7 +148,7 @@
       <button
         class="icon-button"
         class:marked
-        title={marked ? t.reader.removeBookmark : t.reader.addBookmark}
+        title={withKey(marked ? t.reader.removeBookmark : t.reader.addBookmark, 'bookmark')}
         aria-label={marked ? t.reader.removeBookmark : t.reader.addBookmark}
         aria-pressed={marked}
         disabled={!reader.location}
@@ -156,7 +159,7 @@
       <span class="settings-anchor">
         <button
           class="icon-button"
-          title={t.reader.settings}
+          title={withKey(t.reader.settings, 'settings')}
           aria-label={t.reader.settings}
           aria-pressed={reader.settingsOpen}
           onclick={() => (reader.settingsOpen = !reader.settingsOpen)}
@@ -169,7 +172,7 @@
       </span>
       <button
         class="icon-button"
-        title={reader.fullscreen ? t.reader.exitFullscreen : t.reader.fullscreen}
+        title={withKey(reader.fullscreen ? t.reader.exitFullscreen : t.reader.fullscreen, 'fullscreen')}
         aria-label={reader.fullscreen ? t.reader.exitFullscreen : t.reader.fullscreen}
         onclick={() => reader.toggleFullscreen()}
       >
@@ -215,7 +218,7 @@
   </main>
 
   <footer class="bar bottom">
-    <button class="icon-button" title={t.reader.prev} aria-label={t.reader.prev} disabled={!reader.location} onclick={reader.goLeft}>
+    <button class="icon-button" title={withKey(t.reader.prev, 'left')} aria-label={t.reader.prev} disabled={!reader.location} onclick={reader.goLeft}>
       <ChevronLeft size={18} />
     </button>
     {#if status.chapter}
@@ -257,7 +260,7 @@
         <span>{clockFormat.format(now)}</span>
       {/if}
     </span>
-    <button class="icon-button" title={t.reader.next} aria-label={t.reader.next} disabled={!reader.location} onclick={reader.goRight}>
+    <button class="icon-button" title={withKey(t.reader.next, 'right')} aria-label={t.reader.next} disabled={!reader.location} onclick={reader.goRight}>
       <ChevronRight size={18} />
     </button>
   </footer>
