@@ -6,12 +6,13 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use serde::{Deserialize, Serialize};
 
+use super::custom;
 use super::search::{self, Filter};
 use super::searches::{self, SearchKind};
 use crate::error::{Error, Result};
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+/// Столбец сортировки: из интерфейса приходит имя (`"title"`) или `{ "custom": id }`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SortColumn {
     #[default]
     Title,
@@ -25,6 +26,50 @@ pub enum SortColumn {
     Publisher,
     Published,
     Language,
+    /// Свой столбец (id).
+    Custom(i64),
+}
+
+impl<'de> Deserialize<'de> for SortColumn {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        enum Named {
+            Title,
+            Authors,
+            Series,
+            Rating,
+            Tags,
+            Formats,
+            Size,
+            Added,
+            Publisher,
+            Published,
+            Language,
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Repr {
+            Named(Named),
+            Custom { custom: i64 },
+        }
+        Ok(match Repr::deserialize(d)? {
+            Repr::Custom { custom } => Self::Custom(custom),
+            Repr::Named(n) => match n {
+                Named::Title => Self::Title,
+                Named::Authors => Self::Authors,
+                Named::Series => Self::Series,
+                Named::Rating => Self::Rating,
+                Named::Tags => Self::Tags,
+                Named::Formats => Self::Formats,
+                Named::Size => Self::Size,
+                Named::Added => Self::Added,
+                Named::Publisher => Self::Publisher,
+                Named::Published => Self::Published,
+                Named::Language => Self::Language,
+            },
+        })
+    }
 }
 
 impl SortColumn {
@@ -43,6 +88,8 @@ impl SortColumn {
             Self::Publisher => (&["b.publisher"], false),
             Self::Published => (&["b.published"], false),
             Self::Language => (&["b.language"], false),
+            // Ключ custom_values: у пустых значений тоже есть (EMPTY_SORT).
+            Self::Custom(_) => (&["b.sort"], true),
         }
     }
 }
@@ -81,6 +128,9 @@ pub struct BookRow {
     pub language: Option<String>,
     /// Версия обложки или null, если обложки нет.
     pub cover: Option<i64>,
+    /// Свои столбцы: имя для поиска → значение (пустые не передаются).
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub custom: HashMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -100,12 +150,17 @@ pub fn count_books(conn: &Connection) -> Result<i64> {
 
 /// Условие для строки поиска; сохранённые поиски (`search:имя`) берутся из базы.
 fn filter(conn: &Connection, query: &str) -> Filter {
-    search::filter_with(query, &|name| {
-        searches::get(conn, SearchKind::Saved, name)
-            .ok()
-            .flatten()
-            .map(|s| s.query)
-    })
+    let columns = custom::list(conn).unwrap_or_default();
+    search::filter_with(
+        query,
+        &|name| {
+            searches::get(conn, SearchKind::Saved, name)
+                .ok()
+                .flatten()
+                .map(|s| s.query)
+        },
+        &columns,
+    )
 }
 
 /// Число книг, подходящих под строку поиска.
@@ -186,8 +241,16 @@ fn page_ids(
         filter.params.extend(cursor.keys.iter().map(json_to_sql));
         filter.params.push(Value::Integer(cursor.id));
     }
+    let from = match sort.column {
+        // Свой столбец: его строки под именем b (id и sort) — по индексу (column_id, sort, book_id),
+        // без чтения таблицы книг. Условия поиска обращаются только к b.id.
+        SortColumn::Custom(column) => format!(
+            "(SELECT cv.book_id AS id, cv.sort AS sort FROM custom_values cv WHERE cv.column_id = {column}) b"
+        ),
+        _ => "books b".to_string(),
+    };
     let sql = format!(
-        "SELECT b.id, {} FROM books b{} ORDER BY {} LIMIT ? OFFSET ?",
+        "SELECT b.id, {} FROM {from}{} ORDER BY {} LIMIT ? OFFSET ?",
         keys.join(", "),
         filter.where_clause(),
         order.join(", ")
@@ -202,7 +265,7 @@ fn page_ids(
 
     let mut stmt = conn.prepare_cached(&sql)?;
     let mut rows = stmt.query(params_from_iter(&params))?;
-    let mut ids = Vec::with_capacity(limit as usize);
+    let mut ids = Vec::with_capacity(limit.min(1024) as usize);
     let mut last_keys = Vec::new();
     while let Some(row) = rows.next()? {
         ids.push(row.get::<_, i64>(0)?);
@@ -258,11 +321,20 @@ fn rows_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<BookRow>> {
                 published: r.get(11)?,
                 language: r.get(12)?,
                 cover: r.get(13)?,
+                custom: HashMap::new(),
             })
         })?
         .map(|row| row.map(|r| (r.id, r)))
         .collect::<rusqlite::Result<_>>()?;
-    Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
+    let mut custom = custom::row_values(conn, ids)?;
+    Ok(ids
+        .iter()
+        .filter_map(|id| {
+            let mut row = by_id.remove(id)?;
+            row.custom = custom.remove(id).unwrap_or_default();
+            Some(row)
+        })
+        .collect())
 }
 
 fn sql_to_json(value: &Value) -> serde_json::Value {
@@ -313,6 +385,8 @@ pub struct BookDetails {
     pub added_at: i64,
     pub cover: Option<i64>,
     pub path: String,
+    /// Свои столбцы: имя для поиска → значение (у тегов — список).
+    pub custom: HashMap<String, serde_json::Value>,
 }
 
 pub fn book_details(conn: &Connection, id: i64) -> Result<BookDetails> {
@@ -343,6 +417,7 @@ pub fn book_details(conn: &Connection, id: i64) -> Result<BookDetails> {
                     added_at: r.get(10)?,
                     cover: r.get(11)?,
                     path: r.get(12)?,
+                    custom: HashMap::new(),
                 })
             },
         )
@@ -370,6 +445,7 @@ pub fn book_details(conn: &Connection, id: i64) -> Result<BookDetails> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
+    details.custom = custom::book_values(conn, id)?;
     Ok(details)
 }
 
@@ -387,7 +463,8 @@ pub struct FilterItem {
 
 #[derive(Debug, Serialize)]
 pub struct FilterCategory {
-    pub key: &'static str,
+    /// Категория (`authors`, …) или свой столбец (`#имя`).
+    pub key: String,
     pub items: Vec<FilterItem>,
 }
 
@@ -418,9 +495,9 @@ pub fn filter_tree(conn: &Connection, scope: &str) -> Result<Vec<FilterCategory>
             String::new()
         }
     };
-    let queries: [(&'static str, String); 6] = [
+    let mut queries: Vec<(String, String)> = vec![
         (
-            "authors",
+            "authors".to_string(),
             format!(
                 "SELECT a.name, count(*) FROM authors a JOIN book_authors ba ON ba.author_id = a.id{}
                  GROUP BY a.id ORDER BY a.sort, a.name",
@@ -428,7 +505,7 @@ pub fn filter_tree(conn: &Connection, scope: &str) -> Result<Vec<FilterCategory>
             ),
         ),
         (
-            "series",
+            "series".to_string(),
             format!(
                 "SELECT s.name, count(*) FROM series s JOIN books b ON b.series_id = s.id{}
                  GROUP BY s.id ORDER BY s.sort",
@@ -436,7 +513,7 @@ pub fn filter_tree(conn: &Connection, scope: &str) -> Result<Vec<FilterCategory>
             ),
         ),
         (
-            "tags",
+            "tags".to_string(),
             format!(
                 "SELECT t.name, count(*) FROM tags t JOIN book_tags bt ON bt.tag_id = t.id{}
                  GROUP BY t.id ORDER BY t.sort",
@@ -445,7 +522,7 @@ pub fn filter_tree(conn: &Connection, scope: &str) -> Result<Vec<FilterCategory>
         ),
         // Издатели — без учёта регистра и «ё», как в поиске: одно написание на ключ.
         (
-            "publishers",
+            "publishers".to_string(),
             format!(
                 "SELECT min(b.publisher), count(*) FROM books b WHERE b.publisher_key IS NOT NULL{}
                  GROUP BY b.publisher_key ORDER BY b.publisher_key",
@@ -453,20 +530,35 @@ pub fn filter_tree(conn: &Connection, scope: &str) -> Result<Vec<FilterCategory>
             ),
         ),
         (
-            "formats",
+            "formats".to_string(),
             format!(
                 "SELECT f.format, count(*) FROM formats f{} GROUP BY f.format ORDER BY f.format",
                 within("f.book_id", "WHERE")
             ),
         ),
         (
-            "rating",
+            "rating".to_string(),
             format!(
                 "SELECT CAST(b.rating AS TEXT), count(*) FROM books b{} GROUP BY b.rating ORDER BY b.rating DESC",
                 within("b.id", "WHERE")
             ),
         ),
     ];
+    // Свои столбцы со справочником значений (текст, теги, перечисление).
+    for column in custom::list(conn)?
+        .into_iter()
+        .filter(|c| c.kind.has_items())
+    {
+        queries.push((
+            format!("#{}", column.label),
+            format!(
+                "SELECT ci.name, count(*) FROM custom_items ci JOIN custom_links cl ON cl.item_id = ci.id
+                 WHERE ci.column_id = {}{} GROUP BY ci.id ORDER BY ci.sort",
+                column.id,
+                within("cl.book_id", "AND")
+            ),
+        ));
+    }
     queries
         .into_iter()
         .map(|(key, sql)| {

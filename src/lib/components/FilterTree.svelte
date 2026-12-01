@@ -2,6 +2,7 @@
   import Bookmark from '@lucide/svelte/icons/bookmark';
   import Building2 from '@lucide/svelte/icons/building-2';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import Columns3 from '@lucide/svelte/icons/columns-3';
   import FileType from '@lucide/svelte/icons/file-type';
   import Library from '@lucide/svelte/icons/library';
   import Search from '@lucide/svelte/icons/search';
@@ -10,9 +11,11 @@
   import Users from '@lucide/svelte/icons/users';
   import X from '@lucide/svelte/icons/x';
   import { ask } from '@tauri-apps/plugin-dialog';
-  import { api, type CatalogCategory, type FilterKey } from '../api';
+  import { api, type CatalogKey, type FilterKey } from '../api';
+  import { isCustomKey } from '../columns';
   import { errorText } from '../errors';
   import { fmt, t } from '../i18n';
+  import { catalogCategory, customColumns } from '../state/custom.svelte';
   import { filters, type FilterCategory, type FilterItem } from '../state/filters.svelte';
   import { library } from '../state/library.svelte';
   import { searches } from '../state/searches.svelte';
@@ -22,7 +25,7 @@
 
   const ROW_HEIGHT = 24;
   const OVERSCAN = 8;
-  const ICONS = {
+  const ICONS: Record<string, typeof Users> = {
     authors: Users,
     series: Library,
     tags: Tag,
@@ -32,14 +35,19 @@
     saved: Bookmark,
   };
   const CATALOGS: readonly FilterKey[] = ['authors', 'series', 'tags', 'publishers'];
-  const isCatalog = (key: FilterKey): key is CatalogCategory => CATALOGS.includes(key);
+  /** Справочник: встроенный или свой столбец со значениями (в дереве только такие). */
+  const isCatalog = (key: FilterKey): key is CatalogKey => CATALOGS.includes(key) || isCustomKey(key);
+  const iconFor = (key: FilterKey) => ICONS[key] ?? Columns3;
+  const categoryTitle = (key: FilterKey) =>
+    isCustomKey(key) ? (customColumns.column(key)?.name ?? key.slice(1)) : t.filters[key];
 
   /** Дерево разворачивается в плоский список строк: так его можно виртуализировать. */
   type Row =
     | { kind: 'category'; key: FilterKey; count: number; open: boolean }
     | { kind: 'item'; key: FilterKey; item: FilterItem };
 
-  let expanded = $state<Record<FilterKey, boolean>>({
+  /** Раскрытые категории; свои столбцы по умолчанию свёрнуты. */
+  let expanded = $state<Record<string, boolean>>({
     authors: true,
     series: false,
     tags: true,
@@ -74,7 +82,7 @@
       const items = needle ? cat.items.filter((i) => i.folded.includes(needle)) : cat.items;
       if (needle && items.length === 0) continue;
       // При поиске по дереву категории с совпадениями раскрыты.
-      const open = needle ? true : expanded[cat.key];
+      const open = needle ? true : (expanded[cat.key] ?? false);
       out.push({ kind: 'category', key: cat.key, count: items.length, open });
       if (open) for (const item of items) out.push({ kind: 'item', key: cat.key, item });
     }
@@ -134,7 +142,9 @@
     return [];
   }
 
-  async function removeEverywhere(category: CatalogCategory, name: string, count: number) {
+  async function removeEverywhere(key: CatalogKey, name: string, count: number) {
+    const category = catalogCategory(key);
+    if (!category) return;
     const confirmed = await ask(t.catalog.removeConfirm(name, count), { title: t.catalog.removeTitle, kind: 'warning' });
     if (confirmed) await api.removeCatalogItem(category, name).catch((err: unknown) => ui.notify(errorText(err)));
   }
@@ -212,7 +222,7 @@
           aria-selected={row.kind === 'item' && applied.has(row.item.clause)}
         >
           {#if row.kind === 'category'}
-            {@const Icon = ICONS[row.key]}
+            {@const Icon = iconFor(row.key)}
             <button
               class="node category"
               disabled={needle !== ''}
@@ -221,7 +231,7 @@
             >
               <ChevronRight size={14} class={row.open ? 'chevron open' : 'chevron'} />
               <Icon size={15} class="cat-icon" />
-              <span class="label">{t.filters[row.key]}</span>
+              <span class="label">{categoryTitle(row.key)}</span>
               <span class="count">{fmt.number(row.count)}</span>
             </button>
           {:else}

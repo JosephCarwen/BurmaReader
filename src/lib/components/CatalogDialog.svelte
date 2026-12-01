@@ -3,15 +3,17 @@
   import X from '@lucide/svelte/icons/x';
   import { ask } from '@tauri-apps/plugin-dialog';
   import { onMount, tick } from 'svelte';
-  import { api, type CatalogCategory, type CatalogItem } from '../api';
+  import { api, type CatalogCategory, type CatalogItem, type CatalogKey } from '../api';
+  import { isCustomKey } from '../columns';
   import { errorText } from '../errors';
   import { fmt, t } from '../i18n';
+  import { catalogCategory, customColumns } from '../state/custom.svelte';
   import { jobs, summary } from '../state/jobs.svelte';
   import { ui } from '../state/ui.svelte';
   import { fold } from '../text';
 
-  /** Справочник (авторы, серии, теги, издатели); item — значение, выбранное при открытии. */
-  let { category, item: initial }: { category: CatalogCategory; item: string | null } = $props();
+  /** Справочник (авторы, серии, теги, издатели, свой столбец); item — значение, выбранное при открытии. */
+  let { category, item: initial }: { category: CatalogKey; item: string | null } = $props();
 
   const ROW = 26;
   const OVERSCAN = 6;
@@ -35,6 +37,16 @@
 
   // svelte-ignore state_referenced_locally
   const authors = category === 'authors';
+  const title = $derived(
+    isCustomKey(category) ? (customColumns.column(category)?.name ?? category.slice(1)) : t.filters[category],
+  );
+
+  /** Справочник для ядра (свой столбец могли удалить). */
+  function target(): CatalogCategory {
+    const resolved = catalogCategory(category);
+    if (!resolved) throw new Error(t.errors.not_found);
+    return resolved;
+  }
   const needle = $derived(fold(find));
   const shown = $derived(needle ? items.filter((i) => fold(i.name).includes(needle)) : items);
   const first = $derived(Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN));
@@ -42,7 +54,7 @@
   const current = $derived(items.find((i) => i.name === selected) ?? null);
 
   async function load() {
-    items = await api.catalogItems(category);
+    items = await api.catalogItems(target());
   }
 
   onMount(async () => {
@@ -110,7 +122,7 @@
       });
       if (!confirmed) return;
     }
-    await run(api.renameCatalogItem(category, current.name, to), existing?.name ?? to);
+    await run(api.renameCatalogItem(target(), current.name, to), existing?.name ?? to);
   }
 
   async function remove() {
@@ -119,7 +131,7 @@
       title: t.catalog.removeTitle,
       kind: 'warning',
     });
-    if (confirmed) await run(api.removeCatalogItem(category, current.name), null);
+    if (confirmed) await run(api.removeCatalogItem(target(), current.name), null);
   }
 
   async function saveSort() {
@@ -151,7 +163,7 @@
     }}
   >
     <header>
-      <h2 id="catalog-title">{t.filters[category]}</h2>
+      <h2 id="catalog-title">{title}</h2>
       <button type="button" class="icon-button" aria-label={t.catalog.close} title={t.catalog.close} onclick={() => dialog.close()}>
         <X size={16} />
       </button>
@@ -184,7 +196,7 @@
         bind:clientHeight={height}
         onscroll={() => (scrollTop = list.scrollTop)}
         role="listbox"
-        aria-label={t.filters[category]}
+        aria-label={title}
       >
         <div class="canvas" style:height="{shown.length * ROW}px">
           {#each shown.slice(first, last) as item, i (item.name)}

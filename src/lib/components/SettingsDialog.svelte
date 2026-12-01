@@ -75,6 +75,23 @@
       <p class="muted note">{t.settings.libraryHint}</p>
     </fieldset>
 
+    <fieldset>
+      <legend>{t.settings.customColumns}</legend>
+      <div class="path-row custom-row">
+        <p class="muted note grow">{t.settings.customColumnsHint}</p>
+        <button
+          type="button"
+          class="button"
+          onclick={() => {
+            ui.settingsOpen = false;
+            ui.customColumnsOpen = true;
+          }}
+        >
+          {t.settings.customColumnsButton}
+        </button>
+      </div>
+    </fieldset>
+
     <footer>
       <button class="button primary">{t.settings.close}</button>
     </footer>
@@ -167,5 +184,14 @@
 
   .error {
     color: var(--icon-remove);
+  }
+
+  .custom-row {
+    align-items: center;
+  }
+
+  .grow {
+    flex: 1;
+    margin-top: 0;
   }
 </style>

@@ -1,5 +1,6 @@
 /** Дерево фильтров: авторы, серии, теги, форматы, оценки со счётчиками. Нужен и редактору (подсказки). */
-import { api, type FilterCategoryData, type FilterKey } from '../api';
+import { api, type BuiltinFilterKey, type FilterCategoryData, type FilterKey } from '../api';
+import { isCustomKey } from '../columns';
 import { fmt, t } from '../i18n';
 import { exact, fold } from '../text';
 import { library } from './library.svelte';
@@ -22,7 +23,7 @@ export interface FilterCategory {
 /** Во время импорта дерево перечитывается не чаще раза в этот срок. */
 const RELOAD_INTERVAL_MS = 1000;
 
-const PREFIXES: Record<FilterKey, string> = {
+const PREFIXES: Record<BuiltinFilterKey, string> = {
   authors: 'author:',
   series: 'series:',
   tags: 'tag:',
@@ -43,8 +44,11 @@ function toItem(key: FilterKey, name: string, count: number): FilterItem {
       const label = stars ? fmt.stars(Number(name)) : t.filters.noRating;
       return { label, folded: fold(label), count, clause: PREFIXES[key] + name, stars };
     }
-    default:
-      return { label: name, folded: fold(name), count, clause: PREFIXES[key] + exact(name), stars: false };
+    default: {
+      // Свой столбец: `#имя:"=значение"`.
+      const prefix = isCustomKey(key) ? `${key}:` : PREFIXES[key];
+      return { label: name, folded: fold(name), count, clause: prefix + exact(name), stars: false };
+    }
   }
 }
 

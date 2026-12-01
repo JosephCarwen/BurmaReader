@@ -4,11 +4,13 @@
   import { untrack } from 'svelte';
   import { actions } from '../actions';
   import type { BookRow } from '../api';
-  import { COLUMN_DEFS, type ColumnKey } from '../columns';
+  import { isCustomKey, type ColumnKey } from '../columns';
   import { fmt, t } from '../i18n';
   import { handleNavKey } from '../listNav';
   import { layout } from '../state/layout.svelte';
+  import { customColumns } from '../state/custom.svelte';
   import { library } from '../state/library.svelte';
+  import { ui } from '../state/ui.svelte';
   import ContextMenu, { type MenuEntry } from './ContextMenu.svelte';
   import ListEmpty from './ListEmpty.svelte';
 
@@ -25,7 +27,14 @@
   let viewportHeight = $state(window.innerHeight);
 
   const columns = $derived(
-    layout.columns.filter((c) => c.visible).map((c) => ({ ...c, align: COLUMN_DEFS.get(c.key)?.align })),
+    layout.columns
+      .filter((c) => c.visible)
+      .map((c) => ({
+        ...c,
+        align: customColumns.align(c.key),
+        title: customColumns.title(c.key),
+        stars: c.key === 'rating' || customColumns.column(c.key)?.kind === 'rating',
+      })),
   );
   const template = $derived(columns.map((c) => `${c.width}px`).join(' '));
   const totalWidth = $derived(columns.reduce((sum, c) => sum + c.width, 0));
@@ -51,6 +60,7 @@
   });
 
   function cell(book: BookRow, key: ColumnKey): string {
+    if (isCustomKey(key)) return customColumns.cell(book.custom, key);
     switch (key) {
       case 'title':
         return book.title;
@@ -178,13 +188,14 @@
       ...layout.columns.map(
         (c): MenuEntry => ({
           kind: 'check',
-          label: t.columns[c.key],
+          label: customColumns.title(c.key),
           checked: c.visible,
           disabled: c.visible && visibleCount === 1,
           action: () => layout.toggleColumn(c.key),
         }),
       ),
       { kind: 'separator' },
+      { kind: 'action', label: t.table.customColumns, action: () => (ui.customColumnsOpen = true) },
       { kind: 'action', label: t.table.resetColumns, action: () => layout.resetColumns() },
     ];
   }
@@ -235,7 +246,7 @@
           onpointerdown={(e) => onHeaderPointerDown(e, i)}
           onclick={() => onHeaderClick(col.key)}
         >
-          <span class="hlabel">{t.columns[col.key]}</span>
+          <span class="hlabel">{col.title}</span>
           {#if sorted}
             {#if library.sortDirection === 'asc'}<ArrowUp size={12} />{:else}<ArrowDown size={12} />{/if}
           {/if}
@@ -267,7 +278,7 @@
       >
         {#if row}
           {#each columns as col (col.key)}
-            <div class="cell {col.align ?? 'left'}" class:stars={col.key === 'rating'} role="gridcell">
+            <div class="cell {col.align ?? 'left'}" class:stars={col.stars} role="gridcell">
               {cell(row, col.key)}
             </div>
           {/each}

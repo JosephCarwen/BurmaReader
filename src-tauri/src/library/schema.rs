@@ -14,6 +14,7 @@ const MIGRATIONS: &[Migration] = &[
     migration_3,
     migration_4,
     migration_5,
+    migration_6,
 ];
 
 fn migration_1(tx: &Transaction<'_>) -> Result<()> {
@@ -38,6 +39,11 @@ fn migration_4(tx: &Transaction<'_>) -> Result<()> {
 
 fn migration_5(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(MIGRATION_5)?;
+    Ok(())
+}
+
+fn migration_6(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(MIGRATION_6)?;
     Ok(())
 }
 
@@ -244,6 +250,42 @@ const MIGRATION_5: &str = r"
 ALTER TABLE books ADD COLUMN publisher_key TEXT;
 UPDATE books SET publisher_key = burma_fold(publisher) WHERE publisher IS NOT NULL;
 CREATE INDEX books_publisher_key ON books(publisher_key, publisher);
+";
+
+/// Свои столбцы (library/custom.rs). У каждой книги в каждом столбце есть строка custom_values
+/// (value NULL — пусто); у value и sort нет объявленного типа: числа хранятся числами.
+const MIGRATION_6: &str = r"
+CREATE TABLE custom_columns (
+    id INTEGER PRIMARY KEY,
+    label TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    options TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE custom_values (
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    column_id INTEGER NOT NULL REFERENCES custom_columns(id) ON DELETE CASCADE,
+    value,
+    sort NOT NULL,
+    PRIMARY KEY (book_id, column_id)
+) WITHOUT ROWID;
+CREATE INDEX custom_values_sort ON custom_values(column_id, sort, book_id);
+
+CREATE TABLE custom_items (
+    id INTEGER PRIMARY KEY,
+    column_id INTEGER NOT NULL REFERENCES custom_columns(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    sort TEXT NOT NULL,
+    UNIQUE (column_id, sort)
+);
+
+CREATE TABLE custom_links (
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    item_id INTEGER NOT NULL REFERENCES custom_items(id) ON DELETE CASCADE,
+    PRIMARY KEY (book_id, item_id)
+) WITHOUT ROWID;
+CREATE INDEX custom_links_item ON custom_links(item_id);
 ";
 
 /// Приводит схему к последней версии.

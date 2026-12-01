@@ -1,7 +1,8 @@
 import { SvelteSet } from 'svelte/reactivity';
 import { api, type ApiError, type BookPage, type BookRow, type Cursor, type SortSpec } from '../api';
-import { COLUMN_DEFS, type ColumnKey } from '../columns';
+import { COLUMN_DEFS, isCustomKey, type ColumnKey, type ListSort } from '../columns';
 import { t } from '../i18n';
+import { wireSort } from './custom.svelte';
 import { ui } from './ui.svelte';
 
 export type SortDirection = 'asc' | 'desc';
@@ -27,17 +28,18 @@ interface Chunk {
 
 interface ReloadRequest {
   query: string;
-  sort: SortSpec;
+  sort: ListSort;
   /** Список заведомо новый (другая библиотека): прокрутка в начало, даже если поиск тот же. */
   fresh: boolean;
   /** Заодно перечитать сведения о библиотеке (после изменений в ней). */
   withInfo: boolean;
 }
 
-function loadSort(): SortSpec {
+function loadSort(): ListSort {
   try {
-    const saved = JSON.parse(localStorage.getItem(SORT_STORAGE_KEY) ?? 'null') as Partial<SortSpec> | null;
-    if (saved && COLUMN_DEFS.has(saved.column as ColumnKey)) {
+    const saved = JSON.parse(localStorage.getItem(SORT_STORAGE_KEY) ?? 'null') as Partial<ListSort> | null;
+    const column = String(saved?.column ?? '');
+    if (saved && (COLUMN_DEFS.has(column) || isCustomKey(column))) {
       return { column: saved.column as ColumnKey, descending: Boolean(saved.descending) };
     }
   } catch {
@@ -46,7 +48,7 @@ function loadSort(): SortSpec {
   return { column: 'title', descending: false };
 }
 
-const sameSort = (a: SortSpec, b: SortSpec) => a.column === b.column && a.descending === b.descending;
+const sameSort = (a: ListSort, b: ListSort) => a.column === b.column && a.descending === b.descending;
 
 /**
  * Список книг: поиск, сортировка, порции строк, выделение, текущая книга.
@@ -97,7 +99,7 @@ class LibraryState {
   /** Номер последнего запроса поиска/сортировки: ответы на устаревшие запросы отбрасываются. */
   #reloadSeq = 0;
   /** Последний запрошенный поиск и сортировка (ответ на них мог ещё не прийти). */
-  #requested: { query: string; sort: SortSpec };
+  #requested: { query: string; sort: ListSort };
 
   constructor() {
     const sort = loadSort();
@@ -106,8 +108,13 @@ class LibraryState {
     this.#requested = { query: '', sort };
   }
 
-  get sort(): SortSpec {
+  get sort(): ListSort {
     return { column: this.sortColumn, descending: this.sortDirection === 'desc' };
+  }
+
+  /** Текущая сортировка для команд ядра. */
+  get apiSort(): SortSpec {
+    return wireSort(this.sort);
   }
 
   /**
@@ -121,7 +128,7 @@ class LibraryState {
     try {
       let listError: unknown = null;
       const [page, info] = await Promise.all([
-        api.listBooks(request.sort, request.query, 0, CHUNK, null, true).catch((err: unknown) => {
+        api.listBooks(wireSort(request.sort), request.query, 0, CHUNK, null, true).catch((err: unknown) => {
           // Библиотека недоступна — об этом скажут сведения о ней, список будет пуст.
           if (!request.withInfo) throw err;
           listError = err;
@@ -274,7 +281,7 @@ class LibraryState {
     const after = previous && previous.generation === generation ? previous.next : null;
     this.#lastChunk = c;
     const promise = api
-      .listBooks(this.sort, this.appliedQuery, c * CHUNK, CHUNK, after)
+      .listBooks(wireSort(this.sort), this.appliedQuery, c * CHUNK, CHUNK, after)
       .then((page) => {
         if (generation !== this.#generation) return;
         this.#chunks.set(c, { generation, rows: page.rows, next: page.next });
@@ -307,7 +314,7 @@ class LibraryState {
     const c = Math.floor(index / CHUNK);
     const row = this.#fresh(c)?.rows[index - c * CHUNK];
     if (row) return row.id;
-    const [id] = await api.bookIds(this.sort, this.appliedQuery, index, 1);
+    const [id] = await api.bookIds(wireSort(this.sort), this.appliedQuery, index, 1);
     return id;
   }
 
@@ -338,7 +345,7 @@ class LibraryState {
   async selectRange(index: number, additive: boolean): Promise<void> {
     const anchor = this.anchorIndex ?? index;
     const [from, to] = anchor <= index ? [anchor, index] : [index, anchor];
-    const ids = await api.bookIds(this.sort, this.appliedQuery, from, to - from + 1);
+    const ids = await api.bookIds(wireSort(this.sort), this.appliedQuery, from, to - from + 1);
     if (!additive) this.selected.clear();
     for (const id of ids) this.selected.add(id);
     this.anchorIndex = anchor;
@@ -354,14 +361,14 @@ class LibraryState {
   }
 
   async selectAll(): Promise<void> {
-    const ids = await api.bookIds(this.sort, this.appliedQuery, 0, this.total);
+    const ids = await api.bookIds(wireSort(this.sort), this.appliedQuery, 0, this.total);
     for (const id of ids) this.selected.add(id);
   }
 
   /** id выделенных книг в порядке текущего списка. */
   async selectedInListOrder(): Promise<number[]> {
     if (this.selected.size <= 1) return [...this.selected];
-    const ids = await api.bookIds(this.sort, this.appliedQuery, 0, this.total);
+    const ids = await api.bookIds(wireSort(this.sort), this.appliedQuery, 0, this.total);
     const ordered = ids.filter((id) => this.selected.has(id));
     // Выделенные книги, которых нет в текущем списке (скрыты поиском), — в конце.
     const listed = new Set(ordered);

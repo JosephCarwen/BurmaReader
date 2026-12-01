@@ -3,6 +3,7 @@
   import { actions } from '../actions';
   import { api, type BookDetails } from '../api';
   import { fmt, t } from '../i18n';
+  import { customColumns, formatCustom } from '../state/custom.svelte';
   import { library } from '../state/library.svelte';
   import { exact } from '../text';
   import Cover from './Cover.svelte';
@@ -106,12 +107,37 @@
         {/if}
         <dt>{t.details.added}</dt>
         <dd>{fmt.unixDate(book.addedAt)}</dd>
+        {#each customColumns.list as column (column.id)}
+          {@const value = book.custom[column.label]}
+          {#if value !== undefined && value !== null && column.kind !== 'comments'}
+            {@const prefix = `#${column.label}:`}
+            <dt>{column.name}</dt>
+            {#if column.kind === 'tags' && Array.isArray(value)}
+              <dd class="chips">
+                {#each value as item (item)}
+                  <button class="chip" onclick={() => search(prefix, item)}>{item}</button>
+                {/each}
+              </dd>
+            {:else if column.kind === 'text' || column.kind === 'enum'}
+              <dd><button class="link" onclick={() => search(prefix, String(value))}>{value}</button></dd>
+            {:else}
+              <dd class:stars={column.kind === 'rating'}>{formatCustom(column.kind, value)}</dd>
+            {/if}
+          {/if}
+        {/each}
       </dl>
 
       {#if book.description}
         <h3 class="panel-title section">{t.details.description}</h3>
         <p class="description">{book.description}</p>
       {/if}
+      {#each customColumns.list.filter((c) => c.kind === 'comments') as column (column.id)}
+        {@const value = book.custom[column.label]}
+        {#if typeof value === 'string' && value}
+          <h3 class="panel-title section">{column.name}</h3>
+          <p class="description">{value}</p>
+        {/if}
+      {/each}
     </div>
   {:else}
     <div class="empty muted">{t.details.empty}</div>

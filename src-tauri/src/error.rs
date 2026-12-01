@@ -39,6 +39,8 @@ pub enum Error {
     NotFound,
     #[error("invalid value: {0}")]
     InvalidInput(String),
+    #[error("a column with this name already exists")]
+    LabelTaken,
     #[error("{0}")]
     Other(String),
 }
@@ -60,6 +62,7 @@ impl Error {
             Self::Cancelled => "cancelled",
             Self::NotFound => "not_found",
             Self::InvalidInput(_) => "invalid_input",
+            Self::LabelTaken => "label_taken",
             Self::Other(_) => "other",
         }
     }

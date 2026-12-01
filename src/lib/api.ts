@@ -1,6 +1,7 @@
 /** Команды и события ядра на Rust (src-tauri/src/commands.rs, state.rs). */
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { BuiltinColumnKey } from './columns';
 
 export interface ApiError {
   code: string;
@@ -23,6 +24,8 @@ export interface BookRow {
   language: string | null;
   /** Версия обложки или null. */
   cover: number | null;
+  /** Свои столбцы: имя для поиска → значение (пустых нет; у длинного текста — начало). */
+  custom?: Record<string, string | number>;
 }
 
 /** Позиция для keyset-пагинации (непрозрачна для интерфейса). */
@@ -60,12 +63,42 @@ export interface BookDetails {
   addedAt: number;
   cover: number | null;
   path: string;
+  /** Свои столбцы: имя для поиска → значение (у тегов — список). */
+  custom: Record<string, string | number | string[]>;
 }
 
-export type FilterKey = 'authors' | 'series' | 'tags' | 'publishers' | 'formats' | 'rating' | 'saved';
+export type BuiltinFilterKey = 'authors' | 'series' | 'tags' | 'publishers' | 'formats' | 'rating' | 'saved';
+/** Категория дерева фильтров; `#имя` — свой столбец. */
+export type FilterKey = BuiltinFilterKey | `#${string}`;
 
-/** Справочник: значения, которые можно переименовать, объединить и убрать из всех книг. */
-export type CatalogCategory = 'authors' | 'series' | 'tags' | 'publishers';
+/** Справочник в интерфейсе: встроенный или свой столбец со значениями (`#имя`). */
+export type CatalogKey = 'authors' | 'series' | 'tags' | 'publishers' | `#${string}`;
+/** Справочник для ядра: свой столбец — по id. */
+export type CatalogCategory = 'authors' | 'series' | 'tags' | 'publishers' | { custom: number };
+
+export type ColumnKind = 'text' | 'tags' | 'enum' | 'comments' | 'int' | 'float' | 'rating' | 'date' | 'bool';
+
+/** Свой столбец (src-tauri/src/library/custom.rs). */
+export interface CustomColumn {
+  id: number;
+  /** Имя для поиска: #label. */
+  label: string;
+  /** Заголовок. */
+  name: string;
+  kind: ColumnKind;
+  /** Допустимые значения перечисления. */
+  values: string[];
+}
+
+export interface CustomColumnDef {
+  label: string;
+  name: string;
+  kind: ColumnKind;
+  values: string[];
+}
+
+/** Новое значение своего столбца: null — очистить; у тегов — список, у «да/нет» — boolean. */
+export type CustomValue = string | number | boolean | string[] | null;
 
 export interface CatalogItem {
   name: string;
@@ -109,18 +142,8 @@ export interface SearchesInfo {
   current: string | null;
 }
 
-export type SortColumnApi =
-  | 'title'
-  | 'authors'
-  | 'series'
-  | 'rating'
-  | 'tags'
-  | 'formats'
-  | 'size'
-  | 'added'
-  | 'publisher'
-  | 'published'
-  | 'language';
+/** Столбец сортировки для ядра: встроенный — по имени, свой — по id. */
+export type SortColumnApi = BuiltinColumnKey | { custom: number };
 
 export interface SortSpec {
   column: SortColumnApi;
@@ -170,6 +193,8 @@ export interface BookChanges {
   published?: string | null;
   isbn?: string | null;
   description?: string | null;
+  /** Свои столбцы: id → значение. */
+  custom?: Record<number, CustomValue>;
 }
 
 /** Изменения нескольких книг. */
@@ -183,6 +208,8 @@ export interface BulkChanges {
   removeTags?: string[];
   publisher?: string | null;
   language?: string | null;
+  /** Свои столбцы: id → значение для всех книг. */
+  custom?: Record<number, CustomValue>;
 }
 
 export interface EditResult {
@@ -251,6 +278,11 @@ export const api = {
   removeCatalogItem: (category: CatalogCategory, name: string) =>
     invoke<number>('remove_catalog_item', { category, name }),
   setAuthorSort: (name: string, sort: string) => invoke<number>('set_author_sort', { name, sort }),
+  customColumns: () => invoke<CustomColumn[]>('custom_columns'),
+  createCustomColumn: (def: CustomColumnDef) => invoke<CustomColumn>('create_custom_column', { def }),
+  updateCustomColumn: (id: number, name: string, values: string[]) =>
+    invoke<CustomColumn>('update_custom_column', { id, name, values }),
+  removeCustomColumn: (id: number) => invoke<void>('remove_custom_column', { id }),
   /** Выбирает виртуальную библиотеку (null — все книги). */
   setVirtualLibrary: (name: string | null) => invoke<LibraryInfo>('set_virtual_library', { name }),
   cancelJob: (id: number) => invoke<void>('cancel_job', { id }),

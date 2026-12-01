@@ -9,7 +9,11 @@
 //!
 //! Распределения похожи на настоящие: около 2000 авторов на 10 000 книг (у немногих много книг),
 //! треть книг в сериях с нумерацией, 1–4 тега, у 15% книг нет обложки, 15% книг ещё и в FB2,
-//! 10% книг на английском.
+//! 10% книг на английском. Девять своих столбцов всех типов заполнены у части книг.
+//!
+//! Добавить свои столбцы в готовую библиотеку (без импорта заново):
+//!
+//!     cargo run --release --example gen_library -- --custom-columns <папка библиотеки> [<папка кэша>]
 
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -19,10 +23,13 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use burmareader_lib::import::{self, Observer, Progress};
+use burmareader_lib::library::custom::{self, ColumnDef, ColumnKind};
+use burmareader_lib::library::queries::Sort;
 use burmareader_lib::library::{Library, queries};
 use image::codecs::jpeg::JpegEncoder;
 use image::{Rgb, RgbImage};
 use rayon::prelude::*;
+use serde_json::json;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -313,6 +320,19 @@ struct FakeBook {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--custom-columns") {
+        let dir = PathBuf::from(
+            args.get(2)
+                .ok_or("usage: gen_library --custom-columns <library dir> [<cache dir>]")?,
+        );
+        let cache = args.get(3).map_or_else(
+            || PathBuf::from(format!("{}-cache", dir.display())),
+            PathBuf::from,
+        );
+        let lib = Library::open(&dir, &cache)?;
+        let count = u64::try_from(lib.read(queries::count_books)?)?;
+        return fill_custom_columns(&lib, &mut Rng::new(count));
+    }
     let usage = "usage: gen_library <count> <library dir> [<cache dir>]";
     let count: usize = args.get(1).and_then(|a| a.parse().ok()).ok_or(usage)?;
     let library_dir = PathBuf::from(args.get(2).ok_or(usage)?);
@@ -529,6 +549,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("  ошибка: {} — {}", e.path, e.detail);
         }
     }
+    fill_custom_columns(&lib, &mut rng)?;
     let tree = lib.read(|c| queries::filter_tree(c, ""))?;
     let sizes: Vec<String> = tree
         .iter()
@@ -543,6 +564,108 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "библиотека: {}, кэш: {}",
         library_dir.display(),
         cache_root.display()
+    );
+    Ok(())
+}
+
+/// Свои столбцы всех типов, заполненные у части книг: на них замеряются сортировка и поиск.
+fn fill_custom_columns(lib: &Library, rng: &mut Rng) -> Result<(), Box<dyn std::error::Error>> {
+    let mut conn = lib.connect()?;
+    if !custom::list(&conn)?.is_empty() {
+        println!("свои столбцы уже есть");
+        return Ok(());
+    }
+    let started = Instant::now();
+    let def = |label: &str, name: &str, kind: ColumnKind, values: &[&str]| ColumnDef {
+        label: label.into(),
+        name: name.into(),
+        kind,
+        values: values.iter().map(|v| (*v).to_string()).collect(),
+    };
+    let defs = [
+        def("полка", "Полка", ColumnKind::Text, &[]),
+        def(
+            "статус",
+            "Статус",
+            ColumnKind::Enum,
+            &["Хочу прочитать", "Читаю", "Прочитано", "Брошено"],
+        ),
+        def("метки", "Метки", ColumnKind::Tags, &[]),
+        def("страниц", "Страниц", ColumnKind::Int, &[]),
+        def("цена", "Цена", ColumnKind::Float, &[]),
+        def("моя_оценка", "Моя оценка", ColumnKind::Rating, &[]),
+        def("куплена", "Куплена", ColumnKind::Date, &[]),
+        def("прочитано", "Прочитано", ColumnKind::Bool, &[]),
+        def("заметки", "Заметки", ColumnKind::Comments, &[]),
+    ];
+    let columns = defs
+        .iter()
+        .map(|d| custom::create(&mut conn, d))
+        .collect::<Result<Vec<_>, _>>()?;
+    let shelves: Vec<String> = (0..20)
+        .map(|i| format!("Шкаф {}, полка {}", i / 5 + 1, i % 5 + 1))
+        .collect();
+    let marks: Vec<String> =
+        "подарок электронная бумажная перечитать цитаты библиотека взять-в-отпуск \
+        для-детей учёба работа на-полке в-коробке одолжил дача подписано первое-издание коллекция \
+        аудио сборник переплёт"
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+    let total = u32::try_from(lib.read(queries::count_books)?)?;
+    let ids = lib.read(|c| queries::book_ids(c, Sort::default(), "", 0, total))?;
+    for chunk in ids.chunks(500) {
+        let tx = conn.transaction()?;
+        for &id in chunk {
+            let put = |n: usize, value: serde_json::Value| {
+                custom::set_value(&tx, &columns[n], id, &value)
+            };
+            if rng.chance(0.6) {
+                put(0, json!(shelves[rng.skewed(shelves.len(), 1.5)]))?;
+            }
+            if rng.chance(0.7) {
+                put(1, json!(columns[1].values[rng.below(4)]))?;
+            }
+            if rng.chance(0.5) {
+                let n = 1 + rng.below(3);
+                let picked: Vec<&str> = (0..n).map(|_| rng.pick(&marks)).collect();
+                put(2, json!(picked))?;
+            }
+            if rng.chance(0.8) {
+                put(3, json!(80 + rng.below(1100)))?;
+            }
+            if rng.chance(0.4) {
+                #[allow(clippy::cast_precision_loss)]
+                put(4, json!(rng.below(200_000) as f64 / 100.0))?;
+            }
+            if rng.chance(0.3) {
+                put(5, json!(1 + rng.below(5)))?;
+            }
+            if rng.chance(0.5) {
+                let date = format!(
+                    "{}-{:02}-{:02}",
+                    2010 + rng.below(17),
+                    1 + rng.below(12),
+                    1 + rng.below(28)
+                );
+                put(6, json!(date))?;
+            }
+            if rng.chance(0.6) {
+                put(7, json!(rng.chance(0.5)))?;
+            }
+            if rng.chance(0.1) {
+                put(
+                    8,
+                    json!(format!("Заметка о книге {id}: {}", rng.pick(&marks))),
+                )?;
+            }
+        }
+        tx.commit()?;
+    }
+    println!(
+        "свои столбцы: {}, {:.1} с",
+        columns.len(),
+        started.elapsed().as_secs_f64()
     );
     Ok(())
 }

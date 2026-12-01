@@ -32,9 +32,14 @@ SELECT b.id, b.title,
     b.publisher, b.description
 FROM books b WHERE b.id = ?1";
 
+/// Строки своих столбцов, которых у книги ещё нет (новая книга): пустые значения.
+const ENSURE_CUSTOM: &str = "INSERT OR IGNORE INTO custom_values (book_id, column_id, value, sort)
+     SELECT ?1, id, NULL, char(1114111) FROM custom_columns";
+
 /// Пересчитывает ключи сортировки и строку поиска книги.
 pub fn refresh(conn: &Connection, book_id: i64) -> Result<()> {
     conn.prepare_cached(UPDATE_SORT_KEYS)?.execute([book_id])?;
+    conn.prepare_cached(ENSURE_CUSTOM)?.execute([book_id])?;
     forget(conn, book_id)?;
     conn.prepare_cached(INSERT_FTS)?.execute([book_id])?;
     Ok(())

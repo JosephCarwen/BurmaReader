@@ -9,6 +9,7 @@
   import { errorText } from '../errors';
   import { t } from '../i18n';
   import { library } from '../state/library.svelte';
+  import { customColumns, searchExample } from '../state/custom.svelte';
   import { searches } from '../state/searches.svelte';
   import { ui } from '../state/ui.svelte';
   import ContextMenu, { type MenuEntry } from './ContextMenu.svelte';
@@ -31,7 +32,12 @@
   const hints = $derived.by(() => {
     const word = token.toLowerCase();
     if (word.includes(':')) return [];
-    return t.search.hints.filter((h) => h.prefix.startsWith(word));
+    const custom = customColumns.list.map((c) => ({
+      prefix: `#${c.label}:`,
+      description: c.name,
+      example: searchExample(c),
+    }));
+    return [...t.search.hints, ...custom].filter((h) => h.prefix.startsWith(word));
   });
 
   const open = $derived(focused && !dismissed && hints.length > 0);

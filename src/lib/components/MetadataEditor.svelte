@@ -6,13 +6,15 @@
   import X from '@lucide/svelte/icons/x';
   import { open as openFile } from '@tauri-apps/plugin-dialog';
   import { onMount } from 'svelte';
-  import { api, type BookChanges, type BookDetails } from '../api';
+  import { api, type BookChanges, type BookDetails, type CustomColumn } from '../api';
   import { errorText } from '../errors';
   import { fmt, t } from '../i18n';
+  import { customColumns, customFieldText, parseCustomField } from '../state/custom.svelte';
   import { filters } from '../state/filters.svelte';
   import { library } from '../state/library.svelte';
   import { ui } from '../state/ui.svelte';
   import Cover from './Cover.svelte';
+  import CustomFieldInput from './CustomFieldInput.svelte';
   import StarInput from './StarInput.svelte';
   import SuggestInput from './SuggestInput.svelte';
 
@@ -31,6 +33,8 @@
     published: string;
     isbn: string;
     description: string;
+    /** Свои столбцы: id → значение поля (у оценки — число звёзд, у «да/нет» — yes/no). */
+    custom: Record<number, string>;
   }
 
   const LANGUAGES = ['ru', 'en', 'uk', 'be', 'de', 'fr', 'es', 'it', 'pl', 'cs', 'ja', 'zh'];
@@ -48,6 +52,7 @@
     published: '',
     isbn: '',
     description: '',
+    custom: {},
   });
 
   let dialog: HTMLDialogElement;
@@ -79,7 +84,14 @@
       published: b.published ?? '',
       isbn: b.isbn ?? '',
       description: b.description ?? '',
+      custom: Object.fromEntries(customColumns.list.map((c) => [c.id, customFieldText(c, b.custom[c.label])])),
     };
+  }
+
+  /** Изменилось ли поле своего столбца (у тегов — без учёта пробелов вокруг запятых). */
+  function customChanged(c: CustomColumn, now: string, before: string): boolean {
+    if (c.kind === 'tags') return list(now, ',').join(', ') !== list(before, ',').join(', ');
+    return now.trim() !== before.trim();
   }
 
   async function load(bookId: number) {
@@ -88,7 +100,7 @@
     book = details;
     cover = details.cover;
     saved = toForm(details);
-    form = { ...saved };
+    form = { ...saved, custom: { ...saved.custom } };
     error = null;
   }
 
@@ -128,6 +140,13 @@
     }
     const description = form.description.trim();
     if (description !== saved.description.trim()) c.description = description || null;
+    for (const column of customColumns.list) {
+      const now = form.custom[column.id] ?? '';
+      if (!customChanged(column, now, saved.custom[column.id] ?? '')) continue;
+      const value = parseCustomField(column, now);
+      if (typeof value === 'string') return value;
+      (c.custom ??= {})[column.id] = value.value;
+    }
     return c;
   }
 
@@ -143,7 +162,7 @@
     try {
       const result = await api.updateBook(id, c);
       if (result.notMoved > 0) ui.notify(t.editor.notMoved(result.notMoved), 6000);
-      saved = { ...form };
+      saved = $state.snapshot(form);
       return true;
     } catch (err) {
       error = errorText(err);
@@ -163,7 +182,7 @@
     const target = index + step;
     if (target < 0 || target >= library.total || !(await save())) return;
     try {
-      const [next] = await api.bookIds(library.sort, library.appliedQuery, target, 1);
+      const [next] = await api.bookIds(library.apiSort, library.appliedQuery, target, 1);
       if (next === undefined) return;
       await load(next);
       index = target;
@@ -290,6 +309,19 @@
           bind:value={form.description}
           onkeydown={onDescriptionKeydown}
         ></textarea>
+
+        {#each customColumns.list as column (column.id)}
+          {@const fieldId = `ed-custom-${column.id}`}
+          {#if column.kind === 'rating'}
+            <span class="label">{column.name}</span>
+          {:else}
+            <label for={fieldId}>{column.name}</label>
+          {/if}
+          <div>
+            <CustomFieldInput {column} id={fieldId} bind:value={form.custom[column.id]} />
+            {#if column.kind === 'tags'}<p class="hint">{t.editor.tagsHint}</p>{/if}
+          </div>
+        {/each}
       </div>
     </div>
 

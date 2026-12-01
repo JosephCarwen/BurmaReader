@@ -1,4 +1,4 @@
-export type ColumnKey =
+export type BuiltinColumnKey =
   | 'title'
   | 'authors'
   | 'series'
@@ -11,13 +11,27 @@ export type ColumnKey =
   | 'published'
   | 'language';
 
+/** Свой столбец: `#` и имя для поиска. */
+export type CustomColumnKey = `#${string}`;
+
+export type ColumnKey = BuiltinColumnKey | CustomColumnKey;
+
+export const isCustomKey = (key: string): key is CustomColumnKey => key.startsWith('#');
+export const customKey = (label: string): CustomColumnKey => `#${label}`;
+
 export interface ColumnDef {
-  key: ColumnKey;
+  key: BuiltinColumnKey;
   /** Ширина по умолчанию, px. */
   width: number;
   align?: 'left' | 'right' | 'center';
   /** Виден ли столбец по умолчанию. */
   visible: boolean;
+}
+
+/** Порядок списка книг. */
+export interface ListSort {
+  column: ColumnKey;
+  descending: boolean;
 }
 
 export const MIN_COLUMN_WIDTH = 48;
@@ -37,4 +51,4 @@ export const COLUMNS: readonly ColumnDef[] = [
   { key: 'language', width: 100, visible: false },
 ];
 
-export const COLUMN_DEFS: ReadonlyMap<ColumnKey, ColumnDef> = new Map(COLUMNS.map((c) => [c.key, c]));
+export const COLUMN_DEFS: ReadonlyMap<string, ColumnDef> = new Map(COLUMNS.map((c) => [c.key, c]));

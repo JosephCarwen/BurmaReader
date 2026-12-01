@@ -1,6 +1,7 @@
 //! Библиотека: папка с книгами и база burmareader.db в ней.
 
 pub mod catalog;
+pub mod custom;
 pub mod derived;
 pub mod edit;
 pub mod paths;
@@ -147,6 +148,10 @@ pub fn register_functions(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Кэш страниц соединения (по умолчанию у SQLite 2 МБ): на библиотеке в 10 000 книг со своими
+/// столбцами страница списка с подсчётом трогает больше — запросы начинают читать файл заново.
+const CACHE_KIB: i64 = -16 * 1024;
+
 fn connect(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;
     register_functions(&conn)?;
@@ -155,6 +160,7 @@ fn connect(path: &Path) -> Result<Connection> {
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", true)?;
     conn.pragma_update(None, "temp_store", "MEMORY")?;
+    conn.pragma_update(None, "cache_size", CACHE_KIB)?;
     conn.set_prepared_statement_cache_capacity(64);
     Ok(conn)
 }

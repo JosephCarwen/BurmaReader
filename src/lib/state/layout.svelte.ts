@@ -1,4 +1,4 @@
-import { COLUMN_DEFS, COLUMNS, MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, type ColumnKey } from '../columns';
+import { COLUMN_DEFS, COLUMNS, MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, isCustomKey, type ColumnKey } from '../columns';
 
 export type ViewMode = 'table' | 'grid';
 
@@ -42,11 +42,14 @@ function defaultColumns(): ColumnState[] {
   return COLUMNS.map((c) => ({ key: c.key, width: c.width, visible: c.visible }));
 }
 
-/** Сохранённый порядок и видимость; новые столбцы добавляются в конец со своими настройками. */
+/**
+ * Сохранённый порядок и видимость; новые столбцы добавляются в конец со своими настройками.
+ * Свои столбцы (`#имя`) остаются как есть: какие из них есть в библиотеке, станет известно позже (syncCustom).
+ */
 function initialColumns(saved: Partial<SavedLayout>): ColumnState[] {
   const out: ColumnState[] = [];
   for (const s of saved.columns ?? []) {
-    if (COLUMN_DEFS.has(s.key) && !out.some((o) => o.key === s.key)) {
+    if ((COLUMN_DEFS.has(s.key) || isCustomKey(s.key)) && !out.some((o) => o.key === s.key)) {
       out.push({ key: s.key, width: clampWidth(s.width), visible: Boolean(s.visible) });
     }
   }
@@ -124,8 +127,30 @@ class LayoutState {
     this.save();
   }
 
+  /** Свои столбцы библиотеки: удалённые убираются, новые добавляются в конец скрытыми. */
+  syncCustom(columns: { key: ColumnKey; width: number }[]): void {
+    const keys = new Set(columns.map((c) => c.key));
+    const next = this.columns.filter((c) => !isCustomKey(c.key) || keys.has(c.key));
+    for (const c of columns) {
+      if (!next.some((o) => o.key === c.key)) next.push({ key: c.key, width: clampWidth(c.width), visible: false });
+    }
+    if (next.length === this.columns.length && next.every((c, i) => c.key === this.columns[i].key)) return;
+    if (!next.some((c) => c.visible)) next[0].visible = true;
+    this.columns = next;
+    this.save();
+  }
+
+  showColumn(key: ColumnKey): void {
+    const column = this.columns.find((c) => c.key === key);
+    if (!column || column.visible) return;
+    column.visible = true;
+    this.save();
+  }
+
+  /** Встроенные столбцы — как по умолчанию, свои — скрыты (в конце). */
   resetColumns(): void {
-    this.columns = defaultColumns();
+    const custom = this.columns.filter((c) => isCustomKey(c.key)).map((c) => ({ ...c, visible: false }));
+    this.columns = [...defaultColumns(), ...custom];
     this.save();
   }
 }

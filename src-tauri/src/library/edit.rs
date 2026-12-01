@@ -5,7 +5,7 @@
 //! и откатывается вместе с ней. Если файлы заняты другой программой, метаданные всё равно
 //! сохраняются, а книга остаётся в прежней папке (её переименует следующее изменение).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::write::{Named, upsert_author, upsert_named};
-use super::{Library, derived, paths, sort};
+use super::{Library, custom, derived, paths, sort};
 use crate::covers;
 use crate::error::{Error, Result};
 use crate::formats::{Author, Format};
@@ -54,6 +54,9 @@ pub struct BookChanges {
     pub isbn: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub description: Option<Option<String>>,
+    /// Свои столбцы: id → значение (null — очистить); остальные не меняются.
+    #[serde(default)]
+    pub custom: HashMap<i64, serde_json::Value>,
 }
 
 /// Изменения нескольких книг сразу.
@@ -74,6 +77,9 @@ pub struct BulkChanges {
     pub publisher: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub language: Option<Option<String>>,
+    /// Свои столбцы: id → значение для всех книг (null — очистить).
+    #[serde(default)]
+    pub custom: HashMap<i64, serde_json::Value>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -218,6 +224,7 @@ impl BulkChanges {
             tags,
             publisher: self.publisher.clone(),
             language: self.language.clone(),
+            custom: self.custom.clone(),
             ..BookChanges::default()
         }
     }
@@ -403,6 +410,16 @@ fn apply(tx: &Transaction<'_>, id: i64, c: &BookChanges, now: i64) -> Result<()>
             tx.prepare_cached(sql)?.execute(params![value, id])?;
         }
     }
+    if !c.custom.is_empty() {
+        let columns = custom::list(tx)?;
+        for (column_id, value) in &c.custom {
+            let column = columns
+                .iter()
+                .find(|col| col.id == *column_id)
+                .ok_or(Error::NotFound)?;
+            custom::set_value(tx, column, id, value)?;
+        }
+    }
     refresh_keys(tx, id, now)
 }
 
@@ -455,6 +472,7 @@ pub(crate) fn remove_orphans(conn: &Connection) -> Result<()> {
          DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM book_tags);
          DELETE FROM series WHERE id NOT IN (SELECT series_id FROM books WHERE series_id IS NOT NULL);",
     )?;
+    custom::remove_orphan_items(conn)?;
     Ok(())
 }
 

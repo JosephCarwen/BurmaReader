@@ -1,4 +1,4 @@
-import type { CatalogCategory } from '../api';
+import type { CatalogKey } from '../api';
 
 const TOAST_MS = 2500;
 
@@ -18,7 +18,9 @@ class UiState {
   editor = $state<EditorRequest | null>(null);
   searchDialog = $state<SearchDialogRequest | null>(null);
   /** Окно справочника: категория и значение, выбранное при открытии. */
-  catalog = $state<{ category: CatalogCategory; item: string | null } | null>(null);
+  catalog = $state<{ category: CatalogKey; item: string | null } | null>(null);
+  /** Окно «Свои столбцы». */
+  customColumnsOpen = $state(false);
   toast = $state<string | null>(null);
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
 

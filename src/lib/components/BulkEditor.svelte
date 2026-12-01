@@ -4,8 +4,10 @@
   import { api, type BulkChanges } from '../api';
   import { errorText } from '../errors';
   import { fmt, t } from '../i18n';
+  import { customColumns, parseCustomField } from '../state/custom.svelte';
   import { filters } from '../state/filters.svelte';
   import { ui } from '../state/ui.svelte';
+  import CustomFieldInput from './CustomFieldInput.svelte';
   import SuggestInput from './SuggestInput.svelte';
 
   /** id книг в порядке списка: в этом порядке они нумеруются в серии. */
@@ -24,6 +26,11 @@
   let publisher = $state('');
   let clearPublisher = $state(false);
   let language = $state('');
+  /** Свои столбцы: пустое поле — не менять. */
+  let custom = $state<Record<number, string>>(
+    Object.fromEntries(customColumns.list.map((c) => [c.id, c.kind === 'rating' ? '0' : ''])),
+  );
+  let clearCustom = $state<Record<number, boolean>>({});
   let error = $state<string | null>(null);
   let busy = $state(false);
 
@@ -53,6 +60,17 @@
     if (clearPublisher) c.publisher = null;
     else if (clean(publisher)) c.publisher = clean(publisher);
     if (clean(language)) c.language = clean(language);
+    for (const column of customColumns.list) {
+      if (clearCustom[column.id]) {
+        (c.custom ??= {})[column.id] = null;
+        continue;
+      }
+      const text = custom[column.id] ?? '';
+      if (column.kind === 'rating' ? !Number(text) : !text.trim()) continue;
+      const value = parseCustomField(column, text);
+      if (typeof value === 'string') return value;
+      (c.custom ??= {})[column.id] = value.value;
+    }
     return c;
   }
 
@@ -157,6 +175,24 @@
 
       <label for="bulk-language">{t.editor.fields.language}</label>
       <input id="bulk-language" class="field short" bind:value={language} spellcheck="false" />
+
+      {#each customColumns.list as column (column.id)}
+        {@const fieldId = `bulk-custom-${column.id}`}
+        {#if column.kind === 'rating'}
+          <span class="label">{column.name}</span>
+        {:else}
+          <label for={fieldId}>{column.name}</label>
+        {/if}
+        <div class="options">
+          <div class="grow" class:disabled={clearCustom[column.id]}>
+            <CustomFieldInput {column} id={fieldId} bind:value={custom[column.id]} disabled={clearCustom[column.id]} />
+          </div>
+          <label class="check">
+            <input type="checkbox" bind:checked={clearCustom[column.id]} />
+            {t.editor.bulk.clearPublisher}
+          </label>
+        </div>
+      {/each}
     </div>
 
     {#if error}
@@ -187,9 +223,15 @@
     overflow: auto;
   }
 
-  .fields > label {
+  .fields > label,
+  .fields > .label {
     padding-top: 6px;
     color: var(--text-muted);
+  }
+
+  .grow {
+    flex: 1;
+    min-width: 0;
   }
 
   .wide {

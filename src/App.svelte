@@ -2,6 +2,7 @@
   import BookTable from './lib/components/BookTable.svelte';
   import CatalogDialog from './lib/components/CatalogDialog.svelte';
   import CoverGrid from './lib/components/CoverGrid.svelte';
+  import CustomColumnsDialog from './lib/components/CustomColumnsDialog.svelte';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
   import DetailsPanel from './lib/components/DetailsPanel.svelte';
   import DropOverlay from './lib/components/DropOverlay.svelte';
@@ -15,10 +16,17 @@
   import Toast from './lib/components/Toast.svelte';
   import Toolbar from './lib/components/Toolbar.svelte';
   import { t } from './lib/i18n';
+  import { customColumns } from './lib/state/custom.svelte';
   import { importer } from './lib/state/importer.svelte';
   import { layout } from './lib/state/layout.svelte';
   import { library } from './lib/state/library.svelte';
   import { ui } from './lib/state/ui.svelte';
+
+  // Свои столбцы — при запуске и после изменений библиотеки (в том числе смены папки).
+  $effect(() => {
+    void library.dataVersion;
+    void customColumns.load();
+  });
 </script>
 
 <div class="app">
@@ -72,6 +80,9 @@
   {#key ui.catalog}
     <CatalogDialog category={ui.catalog.category} item={ui.catalog.item} />
   {/key}
+{/if}
+{#if ui.customColumnsOpen}
+  <CustomColumnsDialog />
 {/if}
 {#if ui.searchDialog}
   {#key ui.searchDialog}

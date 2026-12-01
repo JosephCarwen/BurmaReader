@@ -7,11 +7,14 @@ export const t: Strings = ru;
 // Форматтеры Intl дорого создавать, поэтому создаём их один раз (в таблице они вызываются на каждую ячейку).
 const dateFormat = new Intl.DateTimeFormat(t.locale, { day: '2-digit', month: '2-digit', year: 'numeric' });
 const sizeFormats = [0, 1].map((digits) => new Intl.NumberFormat(t.locale, { maximumFractionDigits: digits }));
+const decimalFormat = new Intl.NumberFormat(t.locale, { maximumFractionDigits: 2 });
 const languageNames = new Intl.DisplayNames([t.locale], { type: 'language' });
 const languageCache = new Map<string, string>();
 
 export const fmt = {
   number: (n: number) => formatNumber(t.locale, n),
+  /** Дробное число: не больше двух знаков после запятой. */
+  decimal: (n: number) => decimalFormat.format(n),
   date: (d: Date) => dateFormat.format(d),
   size(bytes: number): string {
     const units = t.units.bytes;

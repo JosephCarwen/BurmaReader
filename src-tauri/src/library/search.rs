@@ -17,6 +17,7 @@
 
 use rusqlite::types::Value;
 
+use super::custom::{self, CustomColumn};
 use super::sort::fold;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +65,11 @@ pub enum Term {
     Isbn(String),
     /// Сохранённый поиск по имени (приведённому через fold).
     Saved(String),
+    /// Свой столбец: имя для поиска и значение как есть (его разбирает custom::condition).
+    Custom {
+        label: String,
+        value: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,9 +91,13 @@ enum Field {
     Language,
     Isbn,
     Saved,
+    Custom,
 }
 
 fn field(name: &str) -> Option<Field> {
+    if name.starts_with('#') {
+        return (name.len() > 1).then_some(Field::Custom);
+    }
     Some(match name.to_lowercase().as_str() {
         "author" | "authors" | "автор" | "авторы" => Field::Author,
         "series" | "серия" => Field::Series,
@@ -187,7 +197,7 @@ fn tokenize(input: &str) -> Vec<Token> {
             if let Some(f) = field(&name) {
                 let (value, next) = read_value(&chars, name_end + 1);
                 i = next;
-                if let Some(term) = make_term(f, &value) {
+                if let Some(term) = make_term(f, &name, &value) {
                     tokens.push(Token::Clause(Clause { negated, term }));
                 }
                 continue;
@@ -320,7 +330,7 @@ fn read_value(chars: &[char], start: usize) -> (String, usize) {
     }
 }
 
-fn make_term(f: Field, raw: &str) -> Option<Term> {
+fn make_term(f: Field, name: &str, raw: &str) -> Option<Term> {
     let value = raw.trim();
     let (exact, value) = match value.strip_prefix('=') {
         Some(rest) => (true, rest.trim()),
@@ -357,6 +367,10 @@ fn make_term(f: Field, raw: &str) -> Option<Term> {
         },
         Field::Language => Term::Language(value.to_lowercase()),
         Field::Saved => Term::Saved(fold(value)),
+        Field::Custom => Term::Custom {
+            label: name.trim_start_matches('#').to_lowercase(),
+            value: raw.trim().to_string(),
+        },
         Field::Isbn => {
             let digits: String = value
                 .chars()
@@ -423,13 +437,14 @@ const MAX_SAVED_DEPTH: usize = 8;
 
 /// Строка поиска → условие SQL (таблица книг в запросе называется `b`), без сохранённых поисков.
 pub fn filter(query: &str) -> Filter {
-    filter_with(query, &|_| None)
+    filter_with(query, &|_| None, &[])
 }
 
 /// Строка поиска → условие SQL; `saved` даёт запросы сохранённых поисков.
-pub fn filter_with(query: &str, saved: Lookup<'_>) -> Filter {
+pub fn filter_with(query: &str, saved: Lookup<'_>, columns: &[CustomColumn]) -> Filter {
     let mut compiler = Compiler {
         saved,
+        columns,
         stack: Vec::new(),
     };
     let parts = match parse(query) {
@@ -451,6 +466,8 @@ type Part = (String, Vec<Value>);
 
 struct Compiler<'a> {
     saved: Lookup<'a>,
+    /// Свои столбцы (для `#имя:`).
+    columns: &'a [CustomColumn],
     /// Сохранённые поиски, которые сейчас подставляются (защита от циклов).
     stack: Vec<String>,
 }
@@ -538,12 +555,27 @@ impl Compiler<'_> {
                 ))
             }
             Term::Saved(name) => Some(self.saved(name, clause.negated)),
+            Term::Custom { label, value } => Some(self.custom(label, value, clause.negated)),
             term => {
                 let mut params = Vec::new();
                 let sql = condition(term, clause.negated, &mut params);
                 Some((sql, params))
             }
         }
+    }
+
+    /// Свой столбец: подзапрос книг по его типу. Неизвестный столбец или значение не того
+    /// вида — ни одной книги.
+    fn custom(&self, label: &str, value: &str, negated: bool) -> Part {
+        let nothing = || (if negated { "1" } else { "0" }.to_string(), Vec::new());
+        let Some(column) = self.columns.iter().find(|c| c.label == label) else {
+            return nothing();
+        };
+        let Some((sql, params)) = custom::condition(column, value) else {
+            return nothing();
+        };
+        let not = if negated { "NOT " } else { "" };
+        (format!("+b.id {not}IN ({sql})"), params)
     }
 
     /// Сохранённый поиск: его запрос в скобках. Неизвестный или зациклившийся — ни одной книги.
@@ -583,7 +615,7 @@ fn fts_query(field: TextField, text: &str) -> Option<String> {
     ))
 }
 
-fn like_pattern(value: &str) -> String {
+pub(crate) fn like_pattern(value: &str) -> String {
     let escaped = value
         .replace('\\', "\\\\")
         .replace('%', "\\%")
@@ -660,7 +692,7 @@ fn condition(term: &Term, negated: bool, params: &mut Vec<Value>) -> String {
             params.push(Value::Text(like_pattern(digits)));
             books("SELECT ib.id FROM books ib WHERE coalesce(ib.isbn, '') LIKE ? ESCAPE '\\'")
         }
-        Term::Text { .. } | Term::Saved(_) => {
+        Term::Text { .. } | Term::Saved(_) | Term::Custom { .. } => {
             unreachable!("текст и сохранённые поиски разбирает Compiler")
         }
     }
@@ -808,7 +840,7 @@ mod tests {
             "цикл" => Some("search:цикл tag:x".to_string()),
             _ => None,
         };
-        let f = filter_with("поиск:Фантастика rating:5", &saved);
+        let f = filter_with("поиск:Фантастика rating:5", &saved, &[]);
         assert_eq!(f.conditions.len(), 2);
         assert!(
             f.conditions[0].starts_with("((+b.id IN"),
@@ -816,11 +848,11 @@ mod tests {
             f.conditions[0]
         );
         assert_eq!(f.params.len(), 3);
-        let negated = filter_with("-search:фантастика", &saved);
+        let negated = filter_with("-search:фантастика", &saved, &[]);
         assert!(negated.conditions[0].starts_with("NOT ("));
         // Неизвестный — ни одной книги; цикл обрывается.
-        assert_eq!(filter_with("search:нет", &saved).conditions, vec!["0"]);
-        let cycle = filter_with("search:цикл", &saved);
+        assert_eq!(filter_with("search:нет", &saved, &[]).conditions, vec!["0"]);
+        let cycle = filter_with("search:цикл", &saved, &[]);
         assert!(cycle.conditions[0].contains('0'), "{:?}", cycle.conditions);
     }
 

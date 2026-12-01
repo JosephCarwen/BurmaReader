@@ -8,8 +8,8 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use burmareader_lib::library::Library;
 use burmareader_lib::library::queries::{self, Sort, SortColumn};
+use burmareader_lib::library::{Library, custom};
 
 const COLUMNS: [SortColumn; 11] = [
     SortColumn::Title,
@@ -48,6 +48,16 @@ const QUERIES: &[&str] = &[
     "language:zz",
     "isbn:999999",
     "author:\"=нет такого\"",
+    "#полка:\"=шкаф 1, полка 1\"",
+    "#статус:=прочитано",
+    "#метки:цитаты",
+    "#страниц:>1000",
+    "#цена:<100",
+    "#моя_оценка:5",
+    "#куплена:2020",
+    "#прочитано:да",
+    "#заметки:подарок",
+    "#страниц:false",
 ];
 
 fn time<T>(runs: usize, mut f: impl FnMut() -> T) -> (f64, f64) {
@@ -76,7 +86,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("книг: {total}, повторов: {runs}; мс: медиана / максимум");
 
     println!("\nсортировка, первая страница + число книг:");
-    for column in COLUMNS {
+    let custom_columns = lib.read(custom::list)?;
+    let columns: Vec<(SortColumn, String)> = COLUMNS
+        .iter()
+        .map(|c| (*c, format!("{c:?}")))
+        .chain(
+            custom_columns
+                .iter()
+                .map(|c| (SortColumn::Custom(c.id), format!("#{}", c.label))),
+        )
+        .collect();
+    for (column, name) in &columns {
+        let column = *column;
         for descending in [false, true] {
             let sort = Sort { column, descending };
             let (med, max) = time(runs, || {
@@ -106,7 +127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
             println!(
                 "  {:<10} {:<4}  {:>6.2} / {:>6.2}   последняя страница: OFFSET {:>6.2}, курсор {}",
-                format!("{column:?}"),
+                name,
                 if descending { "desc" } else { "asc" },
                 med,
                 max,

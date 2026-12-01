@@ -48,8 +48,27 @@ const QUERIES = [
   'format:fb2',
   'language:en the',
   'description:предательстве',
+  // Свои столбцы библиотеки из gen_library.
+  '#статус:=прочитано',
+  '#страниц:>1000',
+  '#метки:цитаты',
 ];
-const COLUMNS = ['title', 'authors', 'series', 'rating', 'tags', 'formats', 'size', 'added', 'publisher', 'published', 'language'];
+const COLUMNS = [
+  'title',
+  'authors',
+  'series',
+  'rating',
+  'tags',
+  'formats',
+  'size',
+  'added',
+  'publisher',
+  'published',
+  'language',
+  '#страниц',
+  '#полка',
+  '#куплена',
+];
 
 const fixed = (n, digits = 1) => (n === undefined || n === null ? '—' : Number(n).toFixed(digits));
 const median = (values) => stats(values).median;

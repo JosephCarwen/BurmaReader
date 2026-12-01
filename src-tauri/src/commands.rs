@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter, State};
 use crate::error::{Error, Result};
 use crate::jobs::{Job, JobInfo};
 use crate::library::catalog::{self, CatalogItem, Category};
+use crate::library::custom::{self, ColumnDef, CustomColumn};
 use crate::library::edit::{self, BookChanges, BulkChanges, EditResult};
 use crate::library::queries::{self, BookDetails, BookPage, Cursor, FilterCategory, Sort};
 use crate::library::searches::{self, NamedSearch, SearchKind};
@@ -420,4 +421,46 @@ pub async fn set_author_sort(
         catalog::set_author_sort(&mut lib.connect()?, &name, &sort)
     })
     .await
+}
+
+/// Свои столбцы.
+#[tauri::command]
+pub async fn custom_columns(state: State<'_, AppState>) -> Result<Vec<CustomColumn>> {
+    state.library()?.read(custom::list)
+}
+
+#[tauri::command]
+pub async fn create_custom_column(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    def: ColumnDef,
+) -> Result<CustomColumn> {
+    write_in_background(&app, &state, move |lib| {
+        custom::create(&mut lib.connect()?, &def)
+    })
+    .await
+}
+
+/// Меняет заголовок столбца и значения перечисления.
+#[tauri::command]
+pub async fn update_custom_column(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    name: String,
+    values: Vec<String>,
+) -> Result<CustomColumn> {
+    write_in_background(&app, &state, move |lib| {
+        custom::update(&lib.connect()?, id, &name, &values)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remove_custom_column(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<()> {
+    write_in_background(&app, &state, move |lib| custom::remove(&lib.connect()?, id)).await
 }
