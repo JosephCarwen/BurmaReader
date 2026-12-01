@@ -31,10 +31,11 @@ pub enum Outcome {
 
 /// Удаляет созданные файлы и пустые папки, если запись книги не удалась.
 #[derive(Default)]
-struct Cleanup {
+/// Файлы и папки, созданные операцией: если она не дошла до конца (armed), они удаляются.
+pub(crate) struct Cleanup {
     files: Vec<PathBuf>,
     dirs: Vec<PathBuf>,
-    armed: bool,
+    pub(crate) armed: bool,
 }
 
 impl Drop for Cleanup {
@@ -52,7 +53,7 @@ impl Drop for Cleanup {
 }
 
 impl Cleanup {
-    fn armed() -> Self {
+    pub(crate) fn armed() -> Self {
         Self {
             files: Vec::new(),
             dirs: Vec::new(),
@@ -61,7 +62,7 @@ impl Cleanup {
     }
 
     /// Создаёт папку и запоминает все уровни, которых раньше не было.
-    fn create_dir(&mut self, dir: &Path) -> Result<()> {
+    pub(crate) fn create_dir(&mut self, dir: &Path) -> Result<()> {
         let mut missing = Vec::new();
         let mut current = Some(dir);
         while let Some(d) = current {
@@ -82,7 +83,7 @@ impl Cleanup {
         Ok(())
     }
 
-    fn copy(&mut self, from: &Path, to: PathBuf) -> Result<()> {
+    pub(crate) fn copy(&mut self, from: &Path, to: PathBuf) -> Result<()> {
         fs::copy(from, &to)?;
         self.files.push(to);
         Ok(())

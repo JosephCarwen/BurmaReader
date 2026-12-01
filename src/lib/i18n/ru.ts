@@ -32,6 +32,7 @@ export const ru = {
     removeHint: 'Удалить выбранные книги из библиотеки',
     settings: 'Настройки',
     settingsHint: 'Настройки программы',
+    editMenu: 'Ещё: объединение и дубли',
   },
 
   search: {
@@ -47,6 +48,7 @@ export const ru = {
       { prefix: 'format:', description: 'формат файла', example: 'format:epub' },
       { prefix: 'rating:', description: 'оценка', example: 'rating:>=4' },
       { prefix: 'search:', description: 'сохранённый поиск', example: 'search:"любимое"' },
+      { prefix: 'duplicate:', description: 'дубли: те же название и авторы', example: 'duplicate:true' },
     ],
     quotesHint:
       'Точно: author:"=Лев Толстой". Исключить: -tag:фантастика или not. Любое из: tag:фэнтези or tag:сказки, скобки группируют. Можно по-русски: автор:, тег:, серия:',
@@ -386,6 +388,19 @@ export const ru = {
   formatLabels: {
     FBZ: 'FB2.ZIP',
   } as Record<string, string>,
+
+  merge: {
+    action: 'Объединить книги…',
+    findDuplicates: 'Найти дубли',
+    findTitleDuplicates: 'Дубли по названию',
+    title: 'Объединение книг',
+    confirm: (n: number, title: string) =>
+      `Объединить ${num(n)} ${n === 1 ? 'книгу' : booksGenitive(n)} с «${title}»? Форматы, обложка и недостающие данные перейдут в «${title}», а остальные книги будут удалены (папки — в корзину).`,
+    ok: 'Объединить',
+    cancel: 'Отмена',
+    done: (n: number, formats: number) =>
+      formats > 0 ? `Объединено книг: ${num(n)}, добавлено форматов: ${num(formats)}` : `Объединено книг: ${num(n)}`,
+  },
 
   replace: {
     valuesTab: 'Значения',

@@ -1,6 +1,6 @@
 //! Редактор метаданных: изменение книг, перенос файлов, обложки.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
@@ -10,6 +10,7 @@ use burmareader_lib::library::catalog::{self, Category};
 use burmareader_lib::library::custom::{self, ColumnDef, ColumnKind};
 use burmareader_lib::library::edit::{self, BookChanges, BulkChanges};
 use burmareader_lib::library::files;
+use burmareader_lib::library::merge;
 use burmareader_lib::library::queries::{self, BookDetails, Sort, SortColumn};
 use burmareader_lib::library::replace::{self, ReplaceField, ReplaceSpec};
 use burmareader_lib::library::{Library, now};
@@ -739,4 +740,90 @@ fn adds_and_removes_formats_and_edits_cover() {
         files::trim_cover(&conn, &f.lib, with_cover, 40).unwrap(),
         None
     );
+}
+
+#[test]
+fn finds_duplicates_and_merges_books() {
+    let f = library();
+    let mut conn = f.lib.connect().unwrap();
+    let a = f.ids("format:epub -format:fb2 -format:fbz")[0];
+    let b = f.ids("format:fb2 -format:epub")[0];
+    let (da, db) = (f.details(a), f.details(b));
+    assert_eq!(f.count("duplicate:true"), 0);
+
+    // Те же название и авторы — дубли (без учёта регистра).
+    f.update(
+        b,
+        BookChanges {
+            title: Some(da.title.to_uppercase()),
+            authors: Some(da.authors.clone()),
+            ..BookChanges::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(f.count("duplicate:true"), 2);
+    assert_eq!(f.count("дубли:да"), 2);
+    assert!(f.count("duplicate:название") >= 2);
+    assert_eq!(f.count("-duplicate:true"), 5);
+    // Непонятное значение не задаёт условие (как rating:9).
+    assert_eq!(f.count("duplicate:что-то"), 7);
+
+    let db = BookDetailsLite::from(f.details(b), &db);
+    let mut expected: HashSet<String> = da.formats.iter().map(|x| x.format.clone()).collect();
+    expected.extend(db.formats.iter().cloned());
+    let merged = merge::merge_books(&mut conn, &f.lib, a, &[b, a, b], now(), 7).unwrap();
+    assert_eq!(merged.formats, db.formats.len());
+    assert_eq!(merged.removed.len(), 1);
+    assert!(
+        merged.removed[0].is_dir(),
+        "папку удалённой книги уносит в корзину команда"
+    );
+
+    let after = f.details(a);
+    let formats: HashSet<String> = after.formats.iter().map(|x| x.format.clone()).collect();
+    assert_eq!(formats, expected);
+    let dir = f.lib.book_dir(&after.path);
+    assert!(
+        after
+            .formats
+            .iter()
+            .all(|x| dir.join(&x.file_name).is_file())
+    );
+    assert_eq!(after.title, da.title, "метаданные первой книги остаются");
+    for tag in &db.tags {
+        assert!(
+            after
+                .tags
+                .iter()
+                .any(|t| t.to_lowercase() == tag.to_lowercase()),
+            "{tag}"
+        );
+    }
+    if da.publisher.is_none() {
+        assert_eq!(after.publisher, db.publisher);
+    }
+    assert!(matches!(
+        f.lib.read(|c| queries::book_details(c, b)),
+        Err(Error::NotFound)
+    ));
+    assert_eq!(f.count("duplicate:true"), 0);
+    assert_eq!(f.ids("").len(), 6);
+    assert!(merge::merge_books(&mut conn, &f.lib, a, &[a], now(), 8).is_err());
+}
+
+/// Что нужно от второй книги после того, как её сделали дублем.
+struct BookDetailsLite {
+    formats: Vec<String>,
+    tags: Vec<String>,
+    publisher: Option<String>,
+}
+
+impl BookDetailsLite {
+    fn from(d: BookDetails, before: &BookDetails) -> Self {
+        Self {
+            formats: d.formats.iter().map(|x| x.format.clone()).collect(),
+            tags: before.tags.clone(),
+            publisher: d.publisher,
+        }
+    }
 }

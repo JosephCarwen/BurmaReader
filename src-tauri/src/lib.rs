@@ -57,6 +57,7 @@ pub fn run() {
             commands::cover_from_book,
             commands::trim_cover,
             commands::set_cover_bytes,
+            commands::merge_books,
             commands::import_books,
             commands::cancel_import,
             commands::delete_books,

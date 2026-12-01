@@ -70,6 +70,10 @@ pub enum Term {
         label: String,
         value: String,
     },
+    /// Дубли: книги с теми же названием и авторами (или только названием).
+    Duplicate {
+        title_only: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +96,7 @@ enum Field {
     Isbn,
     Saved,
     Custom,
+    Duplicate,
 }
 
 fn field(name: &str) -> Option<Field> {
@@ -112,6 +117,9 @@ fn field(name: &str) -> Option<Field> {
         "language" | "lang" | "язык" => Field::Language,
         "isbn" => Field::Isbn,
         "search" | "поиск" => Field::Saved,
+        "duplicate" | "duplicates" | "дубли" | "дубль" | "дубликат" | "дубликаты" => {
+            Field::Duplicate
+        }
         _ => return None,
     })
 }
@@ -367,6 +375,11 @@ fn make_term(f: Field, name: &str, raw: &str) -> Option<Term> {
         },
         Field::Language => Term::Language(value.to_lowercase()),
         Field::Saved => Term::Saved(fold(value)),
+        Field::Duplicate => match fold(value).as_str() {
+            "true" | "yes" | "да" => Term::Duplicate { title_only: false },
+            "title" | "название" => Term::Duplicate { title_only: true },
+            _ => return None,
+        },
         Field::Custom => Term::Custom {
             label: name.trim_start_matches('#').to_lowercase(),
             value: raw.trim().to_string(),
@@ -687,6 +700,17 @@ fn condition(term: &Term, negated: bool, params: &mut Vec<Value>) -> String {
         Term::Language(code) => {
             params.push(Value::Text(format!("{}%", code.replace(['%', '_'], ""))));
             books("SELECT lb.id FROM books lb WHERE lower(coalesce(lb.language, '')) LIKE ?")
+        }
+        Term::Duplicate { title_only } => {
+            let key = if *title_only {
+                "sort_title"
+            } else {
+                "dedup_key"
+            };
+            books(&format!(
+                "SELECT d.id FROM books d WHERE d.{key} IN
+                   (SELECT {key} FROM books GROUP BY {key} HAVING count(*) > 1)"
+            ))
         }
         Term::Isbn(digits) => {
             params.push(Value::Text(like_pattern(digits)));

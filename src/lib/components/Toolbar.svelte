@@ -2,6 +2,8 @@
   import BookOpen from '@lucide/svelte/icons/book-open';
   import BookPlus from '@lucide/svelte/icons/book-plus';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import Combine from '@lucide/svelte/icons/combine';
+  import CopySearch from '@lucide/svelte/icons/search';
   import FilePlus from '@lucide/svelte/icons/file-plus';
   import FolderPlus from '@lucide/svelte/icons/folder-plus';
   import Settings from '@lucide/svelte/icons/settings';
@@ -13,20 +15,25 @@
 
   const ICON = { size: 28, strokeWidth: 1.6 };
   const noSelection = $derived(library.selected.size === 0);
-  let menuOpen = $state(false);
+  /** Открытое выпадающее меню кнопки. */
+  let menuOpen = $state<'add' | 'edit' | null>(null);
   let addGroup: HTMLDivElement;
+  let editGroup: HTMLDivElement;
 
   function closeOnOutside(e: MouseEvent) {
-    if (menuOpen && !addGroup.contains(e.target as Node)) menuOpen = false;
+    const group = menuOpen === 'add' ? addGroup : menuOpen === 'edit' ? editGroup : null;
+    if (group && !group.contains(e.target as Node)) menuOpen = null;
   }
 
   function choose(action: () => void) {
-    menuOpen = false;
+    menuOpen = null;
     action();
   }
+
+  const toggle = (menu: 'add' | 'edit') => (menuOpen = menuOpen === menu ? null : menu);
 </script>
 
-<svelte:window onmousedown={closeOnOutside} onkeydown={(e) => e.key === 'Escape' && (menuOpen = false)} />
+<svelte:window onmousedown={closeOnOutside} onkeydown={(e) => e.key === 'Escape' && (menuOpen = null)} />
 
 <header class="toolbar" role="toolbar" aria-label={t.toolbar.label}>
   <div class="split" bind:this={addGroup}>
@@ -39,12 +46,12 @@
       title={t.toolbar.addMenu}
       aria-label={t.toolbar.addMenu}
       aria-haspopup="menu"
-      aria-expanded={menuOpen}
-      onclick={() => (menuOpen = !menuOpen)}
+      aria-expanded={menuOpen === 'add'}
+      onclick={() => toggle('add')}
     >
       <ChevronDown size={14} />
     </button>
-    {#if menuOpen}
+    {#if menuOpen === 'add'}
       <div class="menu" role="menu">
         <button role="menuitem" onclick={() => choose(actions.add)}>
           <FilePlus size={16} />
@@ -57,10 +64,38 @@
       </div>
     {/if}
   </div>
-  <button class="tool edit" title={t.toolbar.editHint} disabled={noSelection} onclick={actions.edit}>
-    <SquarePen {...ICON} />
-    <span>{t.toolbar.edit}</span>
-  </button>
+  <div class="split" bind:this={editGroup}>
+    <button class="tool edit" title={t.toolbar.editHint} disabled={noSelection} onclick={actions.edit}>
+      <SquarePen {...ICON} />
+      <span>{t.toolbar.edit}</span>
+    </button>
+    <button
+      class="menu-toggle"
+      title={t.toolbar.editMenu}
+      aria-label={t.toolbar.editMenu}
+      aria-haspopup="menu"
+      aria-expanded={menuOpen === 'edit'}
+      onclick={() => toggle('edit')}
+    >
+      <ChevronDown size={14} />
+    </button>
+    {#if menuOpen === 'edit'}
+      <div class="menu" role="menu">
+        <button role="menuitem" disabled={library.selected.size < 2} onclick={() => choose(() => void actions.merge())}>
+          <Combine size={16} />
+          {t.merge.action}
+        </button>
+        <button role="menuitem" onclick={() => choose(() => actions.findDuplicates())}>
+          <CopySearch size={16} />
+          {t.merge.findDuplicates}
+        </button>
+        <button role="menuitem" onclick={() => choose(() => actions.findDuplicates(true))}>
+          <CopySearch size={16} />
+          {t.merge.findTitleDuplicates}
+        </button>
+      </div>
+    {/if}
+  </div>
   <button class="tool read" title={t.toolbar.readHint} disabled={noSelection} onclick={actions.read}>
     <BookOpen {...ICON} />
     <span>{t.toolbar.read}</span>
@@ -145,9 +180,13 @@
     white-space: nowrap;
   }
 
-  .menu button:hover {
+  .menu button:hover:not(:disabled) {
     background: var(--selected);
     color: var(--selected-text);
+  }
+
+  .menu button:disabled {
+    opacity: 0.45;
   }
 
   .tool {

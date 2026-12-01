@@ -54,6 +54,33 @@ export const actions = {
       ui.notify(errorText(err));
     }
   },
+  /** Объединяет выделенные книги в текущую (или первую по списку). */
+  async merge(): Promise<void> {
+    if (library.selected.size < 2) return;
+    const ids = await library.selectedInListOrder();
+    const current = library.currentId;
+    const target = current !== null && library.selected.has(current) ? current : ids[0];
+    const others = ids.filter((id) => id !== target);
+    try {
+      const book = await api.bookDetails(target);
+      const confirmed = await ask(t.merge.confirm(others.length, book.title), {
+        title: t.merge.title,
+        kind: 'warning',
+        okLabel: t.merge.ok,
+        cancelLabel: t.merge.cancel,
+      });
+      if (!confirmed) return;
+      const result = await api.mergeBooks(target, others);
+      library.clearSelection();
+      ui.notify(result.trashFailed ? t.remove.trashFailed(result.trashFailed) : t.merge.done(result.merged, result.formats));
+    } catch (err) {
+      ui.notify(errorText(err));
+    }
+  },
+  /** Показать дубли: те же название и авторы (или только название). */
+  findDuplicates(titleOnly = false): void {
+    void library.search(titleOnly ? 'duplicate:title' : 'duplicate:true');
+  },
   settings(): void {
     ui.settingsOpen = true;
   },

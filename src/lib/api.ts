@@ -316,6 +316,9 @@ export const api = {
   /** Обрезает однотонные поля; null — полей нет. */
   trimCover: (id: number) => invoke<number | null>('trim_cover', { id }),
   /** Обложка из картинки (вставка, созданная обложка): байты идут телом запроса, не base64. */
+  /** Объединяет книги others в target: форматы и недостающие данные — в неё, остальные удаляются. */
+  mergeBooks: (target: number, others: number[]) =>
+    invoke<{ merged: number; formats: number; trashFailed: number }>('merge_books', { target, others }),
   setCoverBytes: (id: number, bytes: Uint8Array) =>
     invoke<number>('set_cover_bytes', bytes, { headers: { 'book-id': String(id) } }),
   /** Выбирает виртуальную библиотеку (null — все книги). */

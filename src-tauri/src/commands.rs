@@ -13,6 +13,7 @@ use crate::library::catalog::{self, CatalogItem, Category};
 use crate::library::custom::{self, ColumnDef, CustomColumn};
 use crate::library::edit::{self, BookChanges, BulkChanges, EditResult};
 use crate::library::files;
+use crate::library::merge;
 use crate::library::queries::FormatInfo;
 use crate::library::queries::{self, BookDetails, BookPage, Cursor, FilterCategory, Sort};
 use crate::library::replace::{self, ReplacePreview, ReplaceSpec};
@@ -230,27 +231,32 @@ pub async fn delete_books(
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<DeleteResult> {
         let mut conn = lib.connect()?;
         let dirs = write::delete_books(&mut conn, &lib, &ids)?;
-        let existing: Vec<&PathBuf> = dirs.iter().filter(|d| d.exists()).collect();
-        let trash_failed = if existing.is_empty() || trash::delete_all(&existing).is_ok() {
-            0
-        } else {
-            existing.len()
-        };
-        // Папки авторов, оставшиеся пустыми.
-        for dir in &dirs {
-            if let Some(parent) = dir.parent().filter(|p| *p != lib.root()) {
-                let _ = fs::remove_dir(parent);
-            }
-        }
         Ok(DeleteResult {
             deleted: dirs.len(),
-            trash_failed,
+            trash_failed: trash_book_dirs(&lib, &dirs),
         })
     })
     .await
     .map_err(|e| Error::Other(e.to_string()))??;
     let _ = app.emit(EVENT_LIBRARY_CHANGED, ());
     Ok(result)
+}
+
+/// Уносит папки удалённых книг в корзину и убирает опустевшие папки авторов.
+/// Возвращает, сколько папок не удалось унести.
+fn trash_book_dirs(lib: &Library, dirs: &[PathBuf]) -> usize {
+    let existing: Vec<&PathBuf> = dirs.iter().filter(|d| d.exists()).collect();
+    let failed = if existing.is_empty() || trash::delete_all(&existing).is_ok() {
+        0
+    } else {
+        existing.len()
+    };
+    for dir in dirs {
+        if let Some(parent) = dir.parent().filter(|p| *p != lib.root()) {
+            let _ = fs::remove_dir(parent);
+        }
+    }
+    failed
 }
 
 /// Запись в библиотеку в фоновом потоке; после неё интерфейс перечитывает данные.
@@ -575,6 +581,39 @@ pub async fn set_cover_bytes(
     let bytes = bytes.clone();
     write_in_background(&app, &state, move |lib| {
         edit::set_cover(&lib.connect()?, lib, id, bytes, now_ms())
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeResult {
+    /// Сколько книг влилось в первую.
+    merged: usize,
+    /// Сколько форматов перешло.
+    formats: usize,
+    trash_failed: usize,
+}
+
+/// Объединяет книги `others` в `target` (остальные удаляются, папки — в корзину).
+#[tauri::command]
+pub async fn merge_books(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    target: i64,
+    others: Vec<i64>,
+) -> Result<MergeResult> {
+    if state.import.is_running() {
+        return Err(Error::ImportRunning);
+    }
+    write_in_background(&app, &state, move |lib| {
+        let merged =
+            merge::merge_books(&mut lib.connect()?, lib, target, &others, now(), now_ms())?;
+        Ok(MergeResult {
+            merged: merged.removed.len(),
+            formats: merged.formats,
+            trash_failed: trash_book_dirs(lib, &merged.removed),
+        })
     })
     .await
 }

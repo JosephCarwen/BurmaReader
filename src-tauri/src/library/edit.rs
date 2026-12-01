@@ -343,7 +343,7 @@ pub(crate) fn book_strings(conn: &Connection, sql: &str, id: i64) -> Result<Vec<
 }
 
 /// Записывает изменения в базу (без переименования файлов).
-fn apply(tx: &Transaction<'_>, id: i64, c: &BookChanges, now: i64) -> Result<()> {
+pub(crate) fn apply(tx: &Transaction<'_>, id: i64, c: &BookChanges, now: i64) -> Result<()> {
     let exists = tx
         .prepare_cached("SELECT 1 FROM books WHERE id = ?1")?
         .query_row([id], |_| Ok(()))
