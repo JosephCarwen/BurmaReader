@@ -117,6 +117,14 @@ impl AppState {
         }
     }
 
+    /// Открытая библиотека без ожидания (None — ещё открывается или не открылась).
+    pub fn ready_library(&self) -> Option<Arc<Library>> {
+        match &*self.slot.lock().unwrap_or_else(PoisonError::into_inner) {
+            Slot::Ready(lib) => Some(lib.clone()),
+            _ => None,
+        }
+    }
+
     /// Путь библиотеки и ошибка открытия, если была.
     pub fn library_status(&self) -> (PathBuf, Option<(&'static str, String)>) {
         let _ = self.library();

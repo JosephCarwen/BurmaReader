@@ -696,6 +696,7 @@ pub fn set_cover(
         params![id, file_name, cover.width, cover.height, version],
         |r| r.get(0),
     )?;
+    super::opf::mark(conn, id)?;
     Ok(version)
 }
 
@@ -705,6 +706,7 @@ pub fn remove_cover(conn: &Connection, lib: &Library, id: i64) -> Result<()> {
         return Ok(());
     };
     conn.execute("DELETE FROM covers WHERE book_id = ?1", [id])?;
+    super::opf::mark(conn, id)?;
     let _ = fs::remove_file(lib.book_dir(&path).join(file_name));
     let _ = fs::remove_file(lib.thumb_path(id));
     Ok(())

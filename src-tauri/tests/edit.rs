@@ -11,6 +11,7 @@ use burmareader_lib::library::custom::{self, ColumnDef, ColumnKind};
 use burmareader_lib::library::edit::{self, BookChanges, BulkChanges};
 use burmareader_lib::library::files;
 use burmareader_lib::library::merge;
+use burmareader_lib::library::opf;
 use burmareader_lib::library::paths::FolderTemplate;
 use burmareader_lib::library::queries::{self, BookDetails, Sort, SortColumn};
 use burmareader_lib::library::replace::{self, ReplaceField, ReplaceSpec};
@@ -909,4 +910,63 @@ fn folder_template_moves_books() {
     let reopened = Library::open(f.lib.root(), f._dirs.1.path()).unwrap();
     assert_eq!(reopened.folder_template(), template);
     assert!(FolderTemplate::parse("{title}").is_err());
+}
+
+#[test]
+fn writes_metadata_opf_backups() {
+    let f = library();
+    let conn = f.lib.connect().unwrap();
+    // Импорт отметил все книги.
+    assert_eq!(opf::pending(&conn).unwrap(), 7);
+    assert_eq!(opf::write_dirty(&conn, &f.lib, 3).unwrap(), 4);
+    assert_eq!(opf::write_dirty(&conn, &f.lib, 100).unwrap(), 0);
+    for id in f.ids("") {
+        let d = f.details(id);
+        let xml = std::fs::read_to_string(f.lib.book_dir(&d.path).join(opf::FILE_NAME)).unwrap();
+        assert!(xml.contains("<package xmlns=\"http://www.idpf.org/2007/opf\""));
+        let title = d
+            .title
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        assert!(
+            xml.contains(&format!("<dc:title>{title}</dc:title>")),
+            "{xml}"
+        );
+        for author in &d.authors {
+            assert!(xml.contains(&format!(">{author}</dc:creator>")), "{xml}");
+        }
+        if d.cover.is_some() {
+            assert!(xml.contains("<reference type=\"cover\""), "{xml}");
+        }
+    }
+    // Изменение книги — отметка и новый файл.
+    let id = f.one("title:капитанская");
+    f.update(
+        id,
+        BookChanges {
+            title: Some("Капитанская дочка <новое издание>".into()),
+            rating: Some(4),
+            ..BookChanges::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(opf::pending(&conn).unwrap(), 1);
+    opf::write_dirty(&conn, &f.lib, 100).unwrap();
+    let d = f.details(id);
+    let xml = std::fs::read_to_string(f.lib.book_dir(&d.path).join(opf::FILE_NAME)).unwrap();
+    assert!(
+        xml.contains("<dc:title>Капитанская дочка &lt;новое издание&gt;</dc:title>"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<meta name=\"calibre:rating\" content=\"8\"/>"),
+        "{xml}"
+    );
+    // Удалённая книга просто снимается с очереди.
+    let other = f.ids("").into_iter().find(|&x| x != id).unwrap();
+    opf::mark(&conn, other).unwrap();
+    burmareader_lib::library::write::delete_books(&mut f.lib.connect().unwrap(), &f.lib, &[other])
+        .unwrap();
+    assert_eq!(opf::write_dirty(&conn, &f.lib, 100).unwrap(), 0);
 }

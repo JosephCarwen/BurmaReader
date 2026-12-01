@@ -15,6 +15,7 @@ const MIGRATIONS: &[Migration] = &[
     migration_4,
     migration_5,
     migration_6,
+    migration_7,
 ];
 
 fn migration_1(tx: &Transaction<'_>) -> Result<()> {
@@ -44,6 +45,11 @@ fn migration_5(tx: &Transaction<'_>) -> Result<()> {
 
 fn migration_6(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(MIGRATION_6)?;
+    Ok(())
+}
+
+fn migration_7(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(MIGRATION_7)?;
     Ok(())
 }
 
@@ -286,6 +292,16 @@ CREATE TABLE custom_links (
     PRIMARY KEY (book_id, item_id)
 ) WITHOUT ROWID;
 CREATE INDEX custom_links_item ON custom_links(item_id);
+";
+
+/// Книги, чей metadata.opf надо переписать (library/opf.rs); stamp растёт при каждом изменении,
+/// чтобы не снять отметку, поставленную во время записи. Сначала отмечены все книги.
+const MIGRATION_7: &str = r"
+CREATE TABLE dirty_books (
+    book_id INTEGER PRIMARY KEY,
+    stamp INTEGER NOT NULL DEFAULT 1
+);
+INSERT INTO dirty_books (book_id) SELECT id FROM books;
 ";
 
 /// Приводит схему к последней версии.

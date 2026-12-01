@@ -40,6 +40,7 @@ const ENSURE_CUSTOM: &str = "INSERT OR IGNORE INTO custom_values (book_id, colum
 pub fn refresh(conn: &Connection, book_id: i64) -> Result<()> {
     conn.prepare_cached(UPDATE_SORT_KEYS)?.execute([book_id])?;
     conn.prepare_cached(ENSURE_CUSTOM)?.execute([book_id])?;
+    super::opf::mark(conn, book_id)?;
     forget(conn, book_id)?;
     conn.prepare_cached(INSERT_FTS)?.execute([book_id])?;
     Ok(())

@@ -1,5 +1,6 @@
 //! Ядро BurmaReader.
 
+mod backup;
 pub mod book_files;
 mod commands;
 mod config;
@@ -90,6 +91,7 @@ pub fn run() {
                 .name("open-library".into())
                 .spawn(move || handle.state::<AppState>().open_startup_library())?;
             window::spawn_show_fallback(app);
+            backup::spawn(app.handle().clone())?;
             Ok(())
         })
         .run(tauri::generate_context!())
