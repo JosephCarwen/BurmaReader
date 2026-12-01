@@ -12,6 +12,8 @@ use crate::jobs::{Job, JobInfo};
 use crate::library::catalog::{self, CatalogItem, Category};
 use crate::library::custom::{self, ColumnDef, CustomColumn};
 use crate::library::edit::{self, BookChanges, BulkChanges, EditResult};
+use crate::library::files;
+use crate::library::queries::FormatInfo;
 use crate::library::queries::{self, BookDetails, BookPage, Cursor, FilterCategory, Sort};
 use crate::library::replace::{self, ReplacePreview, ReplaceSpec};
 use crate::library::searches::{self, NamedSearch, SearchKind};
@@ -497,4 +499,82 @@ pub fn replace_in_books(
             },
         )
     })
+}
+
+/// Добавляет файл книге (такой формат уже есть — заменяет).
+#[tauri::command]
+pub async fn add_format(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    path: PathBuf,
+) -> Result<FormatInfo> {
+    write_in_background(&app, &state, move |lib| {
+        files::add_format(&mut lib.connect()?, lib, id, &path, now(), now_ms())
+    })
+    .await
+}
+
+/// Убирает формат книги; файл — в корзину.
+#[tauri::command]
+pub async fn remove_format(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    format: String,
+) -> Result<()> {
+    write_in_background(&app, &state, move |lib| {
+        let file = files::remove_format(&mut lib.connect()?, lib, id, &format, now())?;
+        if file.exists() && trash::delete(&file).is_err() {
+            fs::remove_file(&file)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Обложка из файлов книги.
+#[tauri::command]
+pub async fn cover_from_book(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<i64> {
+    write_in_background(&app, &state, move |lib| {
+        files::cover_from_book(&lib.connect()?, lib, id, now_ms())
+    })
+    .await
+}
+
+/// Обрезает однотонные поля обложки; null — полей нет.
+#[tauri::command]
+pub async fn trim_cover(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<Option<i64>> {
+    write_in_background(&app, &state, move |lib| {
+        files::trim_cover(&lib.connect()?, lib, id, now_ms())
+    })
+    .await
+}
+
+/// Обложка из картинки, переданной байтами (вставка из буфера обмена, созданная обложка);
+/// id книги — в заголовке `book-id`.
+#[tauri::command]
+pub async fn set_cover_bytes(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<i64> {
+    let id: i64 = request
+        .headers()
+        .get("book-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| Error::InvalidInput("book-id".into()))?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(Error::InvalidInput("body".into()));
+    };
+    let bytes = bytes.clone();
+    write_in_background(&app, &state, move |lib| {
+        edit::set_cover(&lib.connect()?, lib, id, bytes, now_ms())
+    })
+    .await
 }

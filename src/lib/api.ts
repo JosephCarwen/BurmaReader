@@ -307,6 +307,17 @@ export const api = {
   replacePreview: (ids: number[], spec: ReplaceSpec) => invoke<ReplacePreview[]>('replace_preview', { ids, spec }),
   /** Поиск и замена — фоновое задание (итог — EditResult). */
   replaceInBooks: (ids: number[], spec: ReplaceSpec) => invoke<number>('replace_in_books', { ids, spec }),
+  /** Добавляет файл книге (такой формат уже есть — заменяет). */
+  addFormat: (id: number, path: string) => invoke<FormatInfo>('add_format', { id, path }),
+  /** Убирает формат; файл — в корзину. */
+  removeFormat: (id: number, format: string) => invoke<void>('remove_format', { id, format }),
+  /** Обложка из файлов книги; возвращает версию. */
+  coverFromBook: (id: number) => invoke<number>('cover_from_book', { id }),
+  /** Обрезает однотонные поля; null — полей нет. */
+  trimCover: (id: number) => invoke<number | null>('trim_cover', { id }),
+  /** Обложка из картинки (вставка, созданная обложка): байты идут телом запроса, не base64. */
+  setCoverBytes: (id: number, bytes: Uint8Array) =>
+    invoke<number>('set_cover_bytes', bytes, { headers: { 'book-id': String(id) } }),
   /** Выбирает виртуальную библиотеку (null — все книги). */
   setVirtualLibrary: (name: string | null) => invoke<LibraryInfo>('set_virtual_library', { name }),
   cancelJob: (id: number) => invoke<void>('cancel_job', { id }),

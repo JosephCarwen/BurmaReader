@@ -4,6 +4,7 @@ pub mod catalog;
 pub mod custom;
 pub mod derived;
 pub mod edit;
+pub mod files;
 pub mod paths;
 pub mod queries;
 pub mod reading;

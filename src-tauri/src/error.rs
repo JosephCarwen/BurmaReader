@@ -43,6 +43,8 @@ pub enum Error {
     LabelTaken,
     #[error("invalid regular expression: {0}")]
     InvalidRegex(String),
+    #[error("no cover")]
+    NoCover,
     #[error("{0}")]
     Other(String),
 }
@@ -66,6 +68,7 @@ impl Error {
             Self::InvalidInput(_) => "invalid_input",
             Self::LabelTaken => "label_taken",
             Self::InvalidRegex(_) => "invalid_regex",
+            Self::NoCover => "no_cover",
             Self::Other(_) => "other",
         }
     }

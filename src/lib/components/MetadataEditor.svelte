@@ -1,12 +1,18 @@
 <script lang="ts">
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import ClipboardPaste from '@lucide/svelte/icons/clipboard-paste';
+  import Crop from '@lucide/svelte/icons/crop';
+  import FilePlus from '@lucide/svelte/icons/file-plus';
+  import FileText from '@lucide/svelte/icons/file-text';
   import ImagePlus from '@lucide/svelte/icons/image-plus';
+  import Sparkles from '@lucide/svelte/icons/sparkles';
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import X from '@lucide/svelte/icons/x';
-  import { open as openFile } from '@tauri-apps/plugin-dialog';
+  import { ask, open as openFile } from '@tauri-apps/plugin-dialog';
   import { onMount } from 'svelte';
-  import { api, type BookChanges, type BookDetails, type CustomColumn } from '../api';
+  import { api, type BookChanges, type BookDetails, type CustomColumn, type FormatInfo } from '../api';
+  import { generateCover } from '../coverArt';
   import { errorText } from '../errors';
   import { fmt, t } from '../i18n';
   import { customColumns, customFieldText, parseCustomField } from '../state/custom.svelte';
@@ -39,6 +45,7 @@
 
   const LANGUAGES = ['ru', 'en', 'uk', 'be', 'de', 'fr', 'es', 'it', 'pl', 'cs', 'ja', 'zh'];
   const COVER_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'];
+  const BOOK_EXTENSIONS = ['epub', 'fb2', 'fbz', 'zip', 'pdf'];
 
   const empty = (): Form => ({
     title: '',
@@ -64,6 +71,9 @@
   let form = $state<Form>(empty());
   let saved: Form = empty();
   let cover = $state<number | null>(null);
+  let formats = $state<FormatInfo[]>([]);
+  /** Идёт работа с обложкой или файлами. */
+  let fileBusy = $state(false);
   let error = $state<string | null>(null);
   let busy = $state(false);
 
@@ -99,6 +109,7 @@
     id = bookId;
     book = details;
     cover = details.cover;
+    formats = details.formats;
     saved = toForm(details);
     form = { ...saved, custom: { ...saved.custom } };
     error = null;
@@ -207,6 +218,88 @@
     }
   }
 
+  /** Обложка или файлы меняются сразу, без «Сохранить». */
+  async function fileAction(run: () => Promise<void>) {
+    if (fileBusy) return;
+    fileBusy = true;
+    error = null;
+    try {
+      await run();
+    } catch (err) {
+      error = errorText(err);
+    } finally {
+      fileBusy = false;
+    }
+  }
+
+  const coverFromBook = () => fileAction(async () => void (cover = await api.coverFromBook(id)));
+
+  const trimCover = () =>
+    fileAction(async () => {
+      const version = await api.trimCover(id);
+      if (version === null) ui.notify(t.editor.coverNothingToTrim);
+      else cover = version;
+    });
+
+  const createCover = () =>
+    fileAction(async () => {
+      const bytes = await generateCover(clean(form.title) || (book?.title ?? ''), list(form.authors, '&').join(', '));
+      cover = await api.setCoverBytes(id, bytes);
+    });
+
+  async function setCoverImage(image: Blob) {
+    await fileAction(async () => void (cover = await api.setCoverBytes(id, new Uint8Array(await image.arrayBuffer()))));
+  }
+
+  /** Картинка из буфера обмена (кнопка); если доступа нет — подсказка про Ctrl+V. */
+  async function pasteCover() {
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((t) => t.startsWith('image/'));
+        if (type) return setCoverImage(await item.getType(type));
+      }
+      ui.notify(t.editor.coverClipboardEmpty);
+    } catch {
+      ui.notify(t.editor.coverPasteHint);
+    }
+  }
+
+  /** Ctrl+V вне полей ввода ставит обложку из картинки в буфере. */
+  function onPaste(e: ClipboardEvent) {
+    const target = e.target as HTMLElement;
+    if (target.closest('input, textarea, select')) return;
+    const image = [...(e.clipboardData?.files ?? [])].find((file) => file.type.startsWith('image/'));
+    if (!image) return;
+    e.preventDefault();
+    void setCoverImage(image);
+  }
+
+  async function addFormat() {
+    const path = await openFile({
+      multiple: false,
+      directory: false,
+      title: t.editor.formatAdd,
+      filters: [{ name: t.editor.formatFilter, extensions: BOOK_EXTENSIONS }],
+    });
+    if (typeof path !== 'string') return;
+    await fileAction(async () => {
+      const info = await api.addFormat(id, path);
+      formats = [...formats.filter((f) => f.format !== info.format), info].sort((a, b) => a.format.localeCompare(b.format));
+      // Книга без обложки получает её из нового файла.
+      if (cover === null) cover = (await api.bookDetails(id)).cover;
+    });
+  }
+
+  async function removeFormat(format: FormatInfo) {
+    const label = fmt.formatLabel(format.format);
+    const confirmed = await ask(t.editor.formatRemoveConfirm(label), { title: t.editor.formats, kind: 'warning' });
+    if (!confirmed) return;
+    await fileAction(async () => {
+      await api.removeFormat(id, format.format);
+      formats = formats.filter((f) => f.format !== format.format);
+    });
+  }
+
   async function removeCover() {
     try {
       await api.removeCover(id);
@@ -225,7 +318,13 @@
   }
 </script>
 
-<dialog bind:this={dialog} class="modal" onclose={() => (ui.editor = null)} aria-labelledby="editor-title">
+<dialog
+  bind:this={dialog}
+  class="modal"
+  onclose={() => (ui.editor = null)}
+  onpaste={onPaste}
+  aria-labelledby="editor-title"
+>
   <form
     method="dialog"
     onsubmit={(e) => {
@@ -249,15 +348,54 @@
             {/key}
           {/if}
         </div>
-        <button type="button" class="button small" disabled={!book} onclick={chooseCover}>
+        <button type="button" class="button small" disabled={!book || fileBusy} onclick={chooseCover}>
           <ImagePlus size={15} />
           {t.editor.coverChoose}
         </button>
-        <button type="button" class="button small" disabled={!book || cover === null} onclick={removeCover}>
+        <button type="button" class="button small" disabled={!book || fileBusy} onclick={pasteCover} title={t.editor.coverPasteHint}>
+          <ClipboardPaste size={15} />
+          {t.editor.coverPaste}
+        </button>
+        <button type="button" class="button small" disabled={!book || fileBusy || formats.length === 0} onclick={coverFromBook}>
+          <FileText size={15} />
+          {t.editor.coverFromBook}
+        </button>
+        <button type="button" class="button small" disabled={!book || fileBusy} onclick={createCover}>
+          <Sparkles size={15} />
+          {t.editor.coverGenerate}
+        </button>
+        <button type="button" class="button small" disabled={!book || fileBusy || cover === null} onclick={trimCover}>
+          <Crop size={15} />
+          {t.editor.coverTrim}
+        </button>
+        <button type="button" class="button small" disabled={!book || fileBusy || cover === null} onclick={removeCover}>
           <Trash2 size={15} />
           {t.editor.coverRemove}
         </button>
         <p class="hint">{t.editor.coverHint}</p>
+
+        <h3 class="formats-title">{t.editor.formats}</h3>
+        <ul class="formats">
+          {#each formats as f (f.format)}
+            <li>
+              <span title={f.fileName}>{fmt.formatLabel(f.format)} · {fmt.size(f.size)}</span>
+              <button
+                type="button"
+                class="icon-button"
+                disabled={fileBusy}
+                title={t.editor.formatRemove(fmt.formatLabel(f.format))}
+                aria-label={t.editor.formatRemove(fmt.formatLabel(f.format))}
+                onclick={() => removeFormat(f)}
+              >
+                <X size={13} />
+              </button>
+            </li>
+          {/each}
+        </ul>
+        <button type="button" class="button small" disabled={!book || fileBusy} onclick={addFormat}>
+          <FilePlus size={15} />
+          {t.editor.formatAdd}
+        </button>
       </aside>
 
       <div class="fields">
@@ -448,5 +586,34 @@
   .actions {
     display: flex;
     gap: 8px;
+  }
+
+  .formats-title {
+    margin-top: 10px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+
+  .formats {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .formats li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+  }
+
+  .formats .icon-button {
+    height: 22px;
+    min-width: 22px;
   }
 </style>

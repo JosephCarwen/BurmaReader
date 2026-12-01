@@ -9,6 +9,7 @@ use burmareader_lib::import::{self, Observer, Progress};
 use burmareader_lib::library::catalog::{self, Category};
 use burmareader_lib::library::custom::{self, ColumnDef, ColumnKind};
 use burmareader_lib::library::edit::{self, BookChanges, BulkChanges};
+use burmareader_lib::library::files;
 use burmareader_lib::library::queries::{self, BookDetails, Sort, SortColumn};
 use burmareader_lib::library::replace::{self, ReplaceField, ReplaceSpec};
 use burmareader_lib::library::{Library, now};
@@ -615,4 +616,127 @@ fn regex_escape(s: &str) -> String {
             }
         })
         .collect()
+}
+
+#[test]
+fn adds_and_removes_formats_and_edits_cover() {
+    let f = library();
+    let mut conn = f.lib.connect().unwrap();
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures");
+    let epub_only = f
+        .ids("format:epub -format:fb2 -format:pdf -format:fbz")
+        .into_iter()
+        .next()
+        .unwrap();
+    let fb2_before = f.count("format:fb2");
+
+    // Добавить формат: файл — в папку книги под её именем.
+    let info = files::add_format(
+        &mut conn,
+        &f.lib,
+        epub_only,
+        &fixtures.join("fb2_utf8.fb2"),
+        now(),
+        1,
+    )
+    .unwrap();
+    assert_eq!(info.format, "FB2");
+    let d = f.details(epub_only);
+    assert!(d.formats.iter().any(|x| x.format == "FB2"));
+    let dir = f.lib.book_dir(&d.path);
+    assert!(dir.join(&info.file_name).is_file());
+    assert_eq!(f.count("format:fb2"), fb2_before + 1);
+    // Тот же формат ещё раз — замена, а не второй файл.
+    let again = files::add_format(
+        &mut conn,
+        &f.lib,
+        epub_only,
+        &fixtures.join("fb2_utf8.fb2"),
+        now(),
+        2,
+    )
+    .unwrap();
+    assert_eq!(
+        f.details(epub_only)
+            .formats
+            .iter()
+            .filter(|x| x.format == "FB2")
+            .count(),
+        1
+    );
+    assert!(dir.join(&again.file_name).is_file());
+    let fb2_files = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|x| x == "fb2")
+        })
+        .count();
+    assert_eq!(fb2_files, 1);
+    // Не книга — ошибка, книга не меняется.
+    assert!(
+        files::add_format(
+            &mut conn,
+            &f.lib,
+            epub_only,
+            &fixtures.join("broken.epub"),
+            now(),
+            3
+        )
+        .is_err()
+    );
+
+    // Убрать формат: строка из базы, путь файла — вызывающему (он уносит файл в корзину).
+    let file = files::remove_format(&mut conn, &f.lib, epub_only, "FB2", now()).unwrap();
+    assert!(file.is_file());
+    std::fs::remove_file(file).unwrap();
+    assert!(
+        f.details(epub_only)
+            .formats
+            .iter()
+            .all(|x| x.format != "FB2")
+    );
+    assert_eq!(f.count("format:fb2"), fb2_before);
+    assert!(matches!(
+        files::remove_format(&mut conn, &f.lib, epub_only, "FB2", now()),
+        Err(Error::NotFound)
+    ));
+
+    // Обложка из файла книги.
+    let with_cover = f
+        .ids("")
+        .into_iter()
+        .find(|&id| f.details(id).cover.is_some())
+        .unwrap();
+    edit::remove_cover(&conn, &f.lib, with_cover).unwrap();
+    assert!(f.details(with_cover).cover.is_none());
+    let version = files::cover_from_book(&conn, &f.lib, with_cover, 10).unwrap();
+    assert_eq!(f.details(with_cover).cover, Some(version));
+
+    // Обрезка полей: белая рамка вокруг тёмной картинки.
+    let mut img = image::RgbImage::from_pixel(300, 450, image::Rgb([255, 255, 255]));
+    for y in 30..420 {
+        for x in 20..280 {
+            img.put_pixel(x, y, image::Rgb([30, 50, 80]));
+        }
+    }
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgb8(img)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    edit::set_cover(&conn, &f.lib, with_cover, png, 20).unwrap();
+    let trimmed = files::trim_cover(&conn, &f.lib, with_cover, 30).unwrap();
+    assert!(trimmed.is_some());
+    let (path, name) = queries::cover_file(&conn, with_cover).unwrap().unwrap();
+    let cover = image::open(f.lib.book_dir(&path).join(name)).unwrap();
+    assert_eq!((cover.width(), cover.height()), (260, 390));
+    assert_eq!(
+        files::trim_cover(&conn, &f.lib, with_cover, 40).unwrap(),
+        None
+    );
 }
