@@ -46,8 +46,11 @@ export const ru = {
       { prefix: 'title:', description: 'только в названии', example: 'title:война' },
       { prefix: 'format:', description: 'формат файла', example: 'format:epub' },
       { prefix: 'rating:', description: 'оценка', example: 'rating:>=4' },
+      { prefix: 'search:', description: 'сохранённый поиск', example: 'search:"любимое"' },
     ],
-    quotesHint: 'Точно: author:"=Лев Толстой". Исключить: -tag:фантастика. Можно по-русски: автор:, тег:, серия:',
+    quotesHint:
+      'Точно: author:"=Лев Толстой". Исключить: -tag:фантастика или not. Любое из: tag:фэнтези or tag:сказки, скобки группируют. Можно по-русски: автор:, тег:, серия:',
+    save: 'Сохранить поиск…',
     keysHint: '↑↓ — выбрать, Tab — вставить, Enter — искать, Esc — закрыть',
     failed: 'Не удалось выполнить поиск',
   },
@@ -62,7 +65,40 @@ export const ru = {
     tags: 'Теги',
     formats: 'Форматы',
     rating: 'Рейтинг',
+    saved: 'Сохранённые поиски',
     noRating: 'Без оценки',
+  },
+
+  savedSearch: {
+    edit: 'Изменить…',
+    remove: 'Удалить…',
+    removeTitle: 'Сохранённый поиск',
+    removeConfirm: (name: string) => `Удалить сохранённый поиск «${name}»?`,
+  },
+
+  virtualLibrary: {
+    title: 'Виртуальная библиотека',
+    hint: 'Виртуальная библиотека: показывать только книги, подходящие под сохранённый поиск',
+    all: 'Все книги',
+    createFromSearch: 'Создать из текущего поиска…',
+    create: 'Создать…',
+    edit: (name: string) => `Изменить «${name}»…`,
+    remove: (name: string) => `Удалить «${name}»…`,
+    removeConfirm: (name: string) => `Удалить виртуальную библиотеку «${name}»?\n\nКниги останутся в библиотеке.`,
+    status: (name: string) => `Виртуальная библиотека: ${name}`,
+  },
+
+  searchDialog: {
+    savedTitle: 'Сохранённый поиск',
+    virtualTitle: 'Виртуальная библиотека',
+    name: 'Название',
+    query: 'Поиск',
+    queryHint: 'Как в строке поиска: author:, tag:, or, not, скобки, search:имя',
+    invalidName: 'Укажите название',
+    invalidQuery: 'Укажите поиск',
+    save: 'Сохранить',
+    cancel: 'Отмена',
+    close: 'Закрыть',
   },
 
   columns: {

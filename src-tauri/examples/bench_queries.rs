@@ -131,7 +131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         lib.read(|c| queries::book_ids(c, Sort::default(), "", 0, total as u32))
     });
     println!("  id всех книг (выделить всё)   {med:>6.2} / {max:>6.2}");
-    let (med, max) = time(runs, || lib.read(queries::filter_tree));
+    let (med, max) = time(runs, || lib.read(|c| queries::filter_tree(c, "")));
     println!("  дерево фильтров                {med:>6.2} / {max:>6.2}");
     let (med, max) = time(runs, || lib.read(|c| queries::book_details(c, 5000)));
     println!("  подробности книги              {med:>6.2} / {max:>6.2}");

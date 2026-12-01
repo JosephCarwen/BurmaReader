@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Bookmark from '@lucide/svelte/icons/bookmark';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import FileType from '@lucide/svelte/icons/file-type';
   import Library from '@lucide/svelte/icons/library';
@@ -7,15 +8,20 @@
   import Tag from '@lucide/svelte/icons/tag';
   import Users from '@lucide/svelte/icons/users';
   import X from '@lucide/svelte/icons/x';
+  import { ask } from '@tauri-apps/plugin-dialog';
   import type { FilterKey } from '../api';
+  import { errorText } from '../errors';
   import { fmt, t } from '../i18n';
-  import { filters, type FilterItem } from '../state/filters.svelte';
+  import { filters, type FilterCategory, type FilterItem } from '../state/filters.svelte';
   import { library } from '../state/library.svelte';
-  import { fold, splitClauses, toggleClause } from '../text';
+  import { searches } from '../state/searches.svelte';
+  import { ui } from '../state/ui.svelte';
+  import { exact, fold, splitClauses, toggleClause } from '../text';
+  import ContextMenu, { type MenuEntry } from './ContextMenu.svelte';
 
   const ROW_HEIGHT = 24;
   const OVERSCAN = 8;
-  const ICONS = { authors: Users, series: Library, tags: Tag, formats: FileType, rating: Star };
+  const ICONS = { authors: Users, series: Library, tags: Tag, formats: FileType, rating: Star, saved: Bookmark };
 
   /** Дерево разворачивается в плоский список строк: так его можно виртуализировать. */
   type Row =
@@ -28,6 +34,7 @@
     tags: true,
     formats: true,
     rating: false,
+    saved: true,
   });
   let find = $state('');
   let viewport: HTMLDivElement;
@@ -36,9 +43,22 @@
 
   const needle = $derived(fold(find));
 
+  /** Сохранённые поиски — своей категорией перед данными из ядра (без счётчиков). */
+  const categories = $derived.by((): FilterCategory[] => {
+    if (searches.saved.length === 0) return filters.categories;
+    const items: FilterItem[] = searches.saved.map((s) => ({
+      label: s.name,
+      folded: fold(s.name),
+      count: -1,
+      clause: 'search:' + exact(s.name),
+      stars: false,
+    }));
+    return [{ key: 'saved', items }, ...filters.categories];
+  });
+
   const rows = $derived.by(() => {
     const out: Row[] = [];
-    for (const cat of filters.categories) {
+    for (const cat of categories) {
       const items = needle ? cat.items.filter((i) => i.folded.includes(needle)) : cat.items;
       if (needle && items.length === 0) continue;
       // При поиске по дереву категории с совпадениями раскрыты.
@@ -60,6 +80,40 @@
     if (e.ctrlKey || e.metaKey) void library.search(toggleClause(library.query, item.clause));
     else if (e.shiftKey) void library.search(toggleClause(library.query, item.clause, true));
     else void library.search(library.query.trim() === item.clause ? '' : item.clause);
+  }
+
+  let menu = $state<{ x: number; y: number; items: MenuEntry[] } | null>(null);
+
+  function openMenu(e: MouseEvent, key: FilterKey, item: FilterItem) {
+    const items = menuFor(key, item);
+    if (items.length === 0) return;
+    e.preventDefault();
+    menu = { x: e.clientX, y: e.clientY, items };
+  }
+
+  function menuFor(key: FilterKey, item: FilterItem): MenuEntry[] {
+    if (key === 'saved') {
+      const saved = searches.saved.find((s) => s.name === item.label);
+      if (!saved) return [];
+      return [
+        { kind: 'title', label: saved.name },
+        {
+          kind: 'action',
+          label: t.savedSearch.edit,
+          action: () => (ui.searchDialog = { kind: 'saved', initial: { ...saved }, previous: saved.name }),
+        },
+        { kind: 'action', label: t.savedSearch.remove, action: () => void removeSaved(saved.name) },
+      ];
+    }
+    return [];
+  }
+
+  async function removeSaved(name: string) {
+    const confirmed = await ask(t.savedSearch.removeConfirm(name), {
+      title: t.savedSearch.removeTitle,
+      kind: 'warning',
+    });
+    if (confirmed) await searches.remove('saved', name).catch((err: unknown) => ui.notify(errorText(err)));
   }
 
   function onFindInput() {
@@ -137,9 +191,12 @@
               class:excluded={off}
               title="{row.item.label}\n{t.filters.clickHint}"
               onclick={(e) => choose(e, row.item)}
+              oncontextmenu={(e) => openMenu(e, row.key, row.item)}
             >
               <span class="label" class:stars={row.item.stars}>{row.item.label}</span>
-              <span class="count">{fmt.number(row.item.count)}</span>
+              {#if row.item.count >= 0}
+                <span class="count">{fmt.number(row.item.count)}</span>
+              {/if}
             </button>
           {/if}
         </div>
@@ -147,6 +204,10 @@
     </div>
   </div>
 </nav>
+
+{#if menu}
+  <ContextMenu x={menu.x} y={menu.y} items={menu.items} onclose={() => (menu = null)} />
+{/if}
 
 <style>
   .tree {

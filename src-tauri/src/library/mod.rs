@@ -7,6 +7,7 @@ pub mod queries;
 pub mod reading;
 pub mod schema;
 pub mod search;
+pub mod searches;
 pub mod sort;
 pub mod write;
 
@@ -30,6 +31,8 @@ pub struct Library {
     thumbs: PathBuf,
     /// Соединение для чтения из команд интерфейса. Запись идёт через отдельные соединения (WAL).
     reader: Mutex<Connection>,
+    /// Текущая виртуальная библиотека: её поиск ограничивает списки и счётчики.
+    restriction: Mutex<Option<searches::NamedSearch>>,
 }
 
 impl Library {
@@ -45,13 +48,58 @@ impl Library {
         let id = schema::library_id(&conn)?;
         let thumbs = cache_root.join("thumbs").join(&id);
         std::fs::create_dir_all(&thumbs)?;
+        let restriction = searches::current_virtual(&conn)?;
         Ok(Self {
             root: root.to_path_buf(),
             db_path,
             id,
             thumbs,
             reader: Mutex::new(conn),
+            restriction: Mutex::new(restriction),
         })
+    }
+
+    /// Текущая виртуальная библиотека.
+    pub fn virtual_library(&self) -> Option<searches::NamedSearch> {
+        self.restriction
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Строка поиска в пределах текущей виртуальной библиотеки.
+    pub fn scoped(&self, query: &str) -> String {
+        match self.virtual_library() {
+            None => query.to_string(),
+            Some(vl) if query.trim().is_empty() => format!("({})", vl.query),
+            Some(vl) => format!("({}) ({query})", vl.query),
+        }
+    }
+
+    /// Выбирает виртуальную библиотеку (None — все книги) и запоминает выбор.
+    pub fn set_virtual_library(&self, conn: &Connection, name: Option<&str>) -> Result<()> {
+        let vl = match name {
+            Some(name) => Some(
+                searches::get(conn, searches::SearchKind::Virtual, name)?.ok_or(Error::NotFound)?,
+            ),
+            None => None,
+        };
+        searches::set_current_virtual(conn, vl.as_ref().map(|v| v.name.as_str()))?;
+        *self
+            .restriction
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = vl;
+        Ok(())
+    }
+
+    /// Перечитывает текущую виртуальную библиотеку (после её изменения или удаления).
+    pub fn reload_virtual_library(&self, conn: &Connection) -> Result<()> {
+        let vl = searches::current_virtual(conn)?;
+        *self
+            .restriction
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = vl;
+        Ok(())
     }
 
     pub fn root(&self) -> &Path {

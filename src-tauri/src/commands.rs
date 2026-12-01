@@ -8,9 +8,11 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::error::{Error, Result};
+use crate::jobs::{Job, JobInfo};
 use crate::library::edit::{self, BookChanges, BulkChanges, EditResult};
 use crate::library::queries::{self, BookDetails, BookPage, Cursor, FilterCategory, Sort};
-use crate::jobs::{Job, JobInfo};
+use crate::library::searches::{self, NamedSearch, SearchKind};
+use crate::library::sort::fold;
 use crate::library::{Library, now, now_ms, write};
 use crate::state::{AppState, EVENT_LIBRARY_CHANGED, EventReporter};
 
@@ -27,19 +29,28 @@ pub struct ErrorInfo {
 #[serde(rename_all = "camelCase")]
 pub struct LibraryInfo {
     path: String,
+    /// Книг в библиотеке (в текущей виртуальной библиотеке, если она выбрана).
     total: i64,
+    virtual_library: Option<String>,
     error: Option<ErrorInfo>,
 }
 
 fn library_info_of(state: &AppState) -> Result<LibraryInfo> {
     let (path, error) = state.library_status();
-    let total = match state.library() {
-        Ok(lib) => lib.read(queries::count_books)?,
-        Err(_) => 0,
+    let (total, virtual_library) = match state.library() {
+        Ok(lib) => {
+            let scope = lib.scoped("");
+            (
+                lib.read(|c| queries::count_matching(c, &scope))?,
+                lib.virtual_library().map(|v| v.name),
+            )
+        }
+        Err(_) => (0, None),
     };
     Ok(LibraryInfo {
         path: path.display().to_string(),
         total,
+        virtual_library,
         error: error.map(|(code, detail)| ErrorInfo { code, detail }),
     })
 }
@@ -59,7 +70,9 @@ pub async fn list_books(
     after: Option<Cursor>,
     with_total: bool,
 ) -> Result<BookPage> {
-    state.library()?.read(|c| {
+    let lib = state.library()?;
+    let query = lib.scoped(&query);
+    lib.read(|c| {
         queries::list_books(
             c,
             sort,
@@ -80,9 +93,9 @@ pub async fn book_ids(
     offset: u32,
     limit: u32,
 ) -> Result<Vec<i64>> {
-    state
-        .library()?
-        .read(|c| queries::book_ids(c, sort, &query, offset, limit))
+    let lib = state.library()?;
+    let query = lib.scoped(&query);
+    lib.read(|c| queries::book_ids(c, sort, &query, offset, limit))
 }
 
 #[tauri::command]
@@ -92,7 +105,88 @@ pub async fn book_details(state: State<'_, AppState>, id: i64) -> Result<BookDet
 
 #[tauri::command]
 pub async fn filter_tree(state: State<'_, AppState>) -> Result<Vec<FilterCategory>> {
-    state.library()?.read(queries::filter_tree)
+    let lib = state.library()?;
+    let scope = lib.scoped("");
+    lib.read(|c| queries::filter_tree(c, &scope))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchesInfo {
+    saved: Vec<NamedSearch>,
+    virtual_libraries: Vec<NamedSearch>,
+    /// Текущая виртуальная библиотека.
+    current: Option<String>,
+}
+
+/// Сохранённые поиски и виртуальные библиотеки.
+#[tauri::command]
+pub async fn searches(state: State<'_, AppState>) -> Result<SearchesInfo> {
+    let lib = state.library()?;
+    let (saved, virtual_libraries) = lib.read(|c| {
+        Ok((
+            searches::list(c, SearchKind::Saved)?,
+            searches::list(c, SearchKind::Virtual)?,
+        ))
+    })?;
+    Ok(SearchesInfo {
+        saved,
+        virtual_libraries,
+        current: lib.virtual_library().map(|v| v.name),
+    })
+}
+
+/// Сохраняет поиск или виртуальную библиотеку; `previous` — прежнее имя при переименовании.
+#[tauri::command]
+pub async fn save_search(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    kind: SearchKind,
+    name: String,
+    query: String,
+    previous: Option<String>,
+) -> Result<String> {
+    let lib = state.library()?;
+    let mut conn = lib.connect()?;
+    let saved = searches::save(&mut conn, kind, &name, &query, previous.as_deref())?;
+    // Переименовали текущую виртуальную библиотеку — выбор следует за ней.
+    let current = lib.virtual_library().map(|v| v.name);
+    if kind == SearchKind::Virtual
+        && let (Some(previous), Some(current)) = (&previous, &current)
+        && fold(previous) == fold(current)
+    {
+        searches::set_current_virtual(&conn, Some(&saved))?;
+    }
+    // Текущая виртуальная библиотека могла измениться (или ссылаться на изменённый поиск).
+    lib.reload_virtual_library(&conn)?;
+    let _ = app.emit(EVENT_LIBRARY_CHANGED, ());
+    Ok(saved)
+}
+
+#[tauri::command]
+pub async fn remove_search(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    kind: SearchKind,
+    name: String,
+) -> Result<()> {
+    let lib = state.library()?;
+    let conn = lib.connect()?;
+    searches::remove(&conn, kind, &name)?;
+    lib.reload_virtual_library(&conn)?;
+    let _ = app.emit(EVENT_LIBRARY_CHANGED, ());
+    Ok(())
+}
+
+/// Выбирает виртуальную библиотеку (None — все книги).
+#[tauri::command]
+pub async fn set_virtual_library(
+    state: State<'_, AppState>,
+    name: Option<String>,
+) -> Result<LibraryInfo> {
+    let lib = state.library()?;
+    lib.set_virtual_library(&lib.connect()?, name.as_deref())?;
+    library_info_of(&state)
 }
 
 #[tauri::command]
@@ -218,10 +312,17 @@ pub fn update_books(
     changes: BulkChanges,
 ) -> Result<u64> {
     submit_job(&app, &state, "bulkEdit", move |lib, job| {
-        edit::update_books(&mut lib.connect()?, lib, &ids, changes, now(), &mut |done, total| {
-            job.library_changed();
-            job.progress(done, total)
-        })
+        edit::update_books(
+            &mut lib.connect()?,
+            lib,
+            &ids,
+            changes,
+            now(),
+            &mut |done, total| {
+                job.library_changed();
+                job.progress(done, total)
+            },
+        )
     })
 }
 

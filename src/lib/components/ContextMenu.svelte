@@ -4,6 +4,8 @@
     | { kind: 'separator' }
     /** Флажок: меню не закрывается, можно переключить несколько. */
     | { kind: 'check'; label: string; checked: boolean; disabled?: boolean; action: () => void }
+    /** Выбор одного из вариантов: меню закрывается. */
+    | { kind: 'radio'; label: string; checked: boolean; disabled?: boolean; action: () => void }
     | { kind: 'action'; label: string; disabled?: boolean; action: () => void };
 </script>
 
@@ -69,7 +71,7 @@
 
   function activate(item: Extract<MenuEntry, { action: () => void }>) {
     item.action();
-    if (item.kind === 'action') onclose();
+    if (item.kind !== 'check') onclose();
   }
 
   function onWindowPointerDown(e: PointerEvent) {
@@ -97,14 +99,14 @@
     {:else}
       <button
         class="item"
-        role={item.kind === 'check' ? 'menuitemcheckbox' : 'menuitem'}
-        aria-checked={item.kind === 'check' ? item.checked : undefined}
+        role={item.kind === 'check' ? 'menuitemcheckbox' : item.kind === 'radio' ? 'menuitemradio' : 'menuitem'}
+        aria-checked={item.kind === 'action' ? undefined : item.checked}
         disabled={item.disabled}
         tabindex="-1"
         onclick={() => activate(item)}
       >
         <span class="mark">
-          {#if item.kind === 'check' && item.checked}<Check size={14} />{/if}
+          {#if item.kind !== 'action' && item.checked}<Check size={14} />{/if}
         </span>
         <span class="label">{item.label}</span>
       </button>

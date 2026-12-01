@@ -28,6 +28,7 @@ const PREFIXES: Record<FilterKey, string> = {
   tags: 'tag:',
   formats: 'format:',
   rating: 'rating:',
+  saved: 'search:',
 };
 
 function toItem(key: FilterKey, name: string, count: number): FilterItem {

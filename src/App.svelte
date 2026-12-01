@@ -5,6 +5,7 @@
   import DetailsPanel from './lib/components/DetailsPanel.svelte';
   import DropOverlay from './lib/components/DropOverlay.svelte';
   import ImportReport from './lib/components/ImportReport.svelte';
+  import NamedSearchDialog from './lib/components/NamedSearchDialog.svelte';
   import FilterTree from './lib/components/FilterTree.svelte';
   import SearchBar from './lib/components/SearchBar.svelte';
   import SettingsDialog from './lib/components/SettingsDialog.svelte';
@@ -65,6 +66,11 @@
 {/if}
 {#if importer.reportOpen}
   <ImportReport />
+{/if}
+{#if ui.searchDialog}
+  {#key ui.searchDialog}
+    <NamedSearchDialog request={ui.searchDialog} />
+  {/key}
 {/if}
 <!-- Редакторы загружаются отдельным чанком при первом открытии: запуск их не ждёт. -->
 {#if ui.editor}

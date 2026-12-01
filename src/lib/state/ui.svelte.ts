@@ -3,9 +3,18 @@ const TOAST_MS = 2500;
 /** Какой редактор метаданных открыт: одна книга (index — её строка в списке) или несколько. */
 export type EditorRequest = { kind: 'single'; id: number; index: number | null } | { kind: 'bulk'; ids: number[] };
 
+/** Окно сохранённого поиска или виртуальной библиотеки: initial.name пустое — новый. */
+export interface SearchDialogRequest {
+  kind: 'saved' | 'virtual';
+  initial: { name: string; query: string };
+  /** Прежнее имя (изменение существующего). */
+  previous: string | null;
+}
+
 class UiState {
   settingsOpen = $state(false);
   editor = $state<EditorRequest | null>(null);
+  searchDialog = $state<SearchDialogRequest | null>(null);
   toast = $state<string | null>(null);
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
 

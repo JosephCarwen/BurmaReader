@@ -529,7 +529,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("  ошибка: {} — {}", e.path, e.detail);
         }
     }
-    let tree = lib.read(queries::filter_tree)?;
+    let tree = lib.read(|c| queries::filter_tree(c, ""))?;
     let sizes: Vec<String> = tree
         .iter()
         .map(|c| format!("{} {}", c.key, c.items.len()))

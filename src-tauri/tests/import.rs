@@ -91,7 +91,7 @@ fn imports_folder_dedups_and_deletes() {
     assert_eq!(lib.read(queries::count_books).unwrap(), 7);
 
     // Дерево фильтров.
-    let tree = lib.read(queries::filter_tree).unwrap();
+    let tree = lib.read(|c| queries::filter_tree(c, "")).unwrap();
     let authors = tree.iter().find(|c| c.key == "authors").unwrap();
     let boris = authors
         .items
@@ -113,7 +113,7 @@ fn imports_folder_dedups_and_deletes() {
     assert_eq!(dirs, vec![dir]);
     assert_eq!(lib.read(queries::count_books).unwrap(), 6);
     assert!(!lib.thumb_path(pushkin.id).exists());
-    let tree = lib.read(queries::filter_tree).unwrap();
+    let tree = lib.read(|c| queries::filter_tree(c, "")).unwrap();
     let series = tree.iter().find(|c| c.key == "series").unwrap();
     assert!(!series.items.iter().any(|i| i.name == "Повести Пушкина"));
 }

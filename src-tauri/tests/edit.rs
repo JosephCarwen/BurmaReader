@@ -186,7 +186,7 @@ fn null_clears_and_orphans_are_removed() {
     assert_eq!(after.publisher, None);
     assert!(after.tags.is_empty());
     // Серия была только у этой книги — её больше нет в дереве фильтров.
-    let tree = f.lib.read(queries::filter_tree).unwrap();
+    let tree = f.lib.read(|c| queries::filter_tree(c, "")).unwrap();
     let series = tree.iter().find(|c| c.key == "series").unwrap();
     assert!(
         series

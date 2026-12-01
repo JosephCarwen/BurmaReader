@@ -8,7 +8,11 @@
 //! - `title:`, `publisher:`, `description:` — по началу слов в этом поле;
 //! - `format:epub`, `language:ru`, `isbn:978…`, `rating:4`, `rating:>=4`, `rating:0` (без оценки);
 //! - минус перед условием исключает его: `-tag:фантастика`;
-//! - все условия должны выполняться одновременно (И). Поля можно писать по-русски: `автор:`, `тег:`…
+//! - условия без связки должны выполняться одновременно; `or` — любое из них, `and` — все,
+//!   `not` — исключить; скобки группируют: `(tag:фэнтези or tag:сказки) -rating:0`
+//!   (`and` связывает сильнее `or`, как в Calibre);
+//! - `search:имя` — сохранённый поиск (подставляется его запрос);
+//! - поля можно писать по-русски: `автор:`, `тег:`, `поиск:`…
 
 use rusqlite::types::Value;
 
@@ -57,6 +61,8 @@ pub enum Term {
     Language(String),
     /// Цифры ISBN (подстрока).
     Isbn(String),
+    /// Сохранённый поиск по имени (приведённому через fold).
+    Saved(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +83,7 @@ enum Field {
     Description,
     Language,
     Isbn,
+    Saved,
 }
 
 fn field(name: &str) -> Option<Field> {
@@ -93,56 +100,199 @@ fn field(name: &str) -> Option<Field> {
         }
         "language" | "lang" | "язык" => Field::Language,
         "isbn" => Field::Isbn,
+        "search" | "поиск" => Field::Saved,
         _ => return None,
     })
 }
 
-/// Разбирает строку поиска. Ошибок не бывает: непонятное ищется как обычный текст,
-/// пустые и недописанные условия (`rating:`) пропускаются.
-pub fn parse(input: &str) -> Vec<Clause> {
+/// Выражение поиска.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expr {
+    Clause(Clause),
+    And(Vec<Expr>),
+    Or(Vec<Expr>),
+    Not(Box<Expr>),
+}
+
+impl Expr {
+    fn group(mut items: Vec<Expr>, make: fn(Vec<Expr>) -> Expr) -> Option<Expr> {
+        match items.len() {
+            0 => None,
+            1 => items.pop(),
+            _ => Some(make(items)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Token {
+    Open,
+    Close,
+    And,
+    Or,
+    Not,
+    Clause(Clause),
+}
+
+/// Имя поля: необязательная `#` (свой столбец), затем буквы, цифры и `_`.
+fn field_name_end(chars: &[char], start: usize) -> usize {
+    let mut end = start;
+    if chars.get(end) == Some(&'#') {
+        end += 1;
+    }
+    while chars
+        .get(end)
+        .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+    {
+        end += 1;
+    }
+    end
+}
+
+fn tokenize(input: &str) -> Vec<Token> {
     let chars: Vec<char> = input.chars().collect();
-    let mut clauses = Vec::new();
+    let mut tokens = Vec::new();
     let mut i = 0;
     while i < chars.len() {
-        if chars[i].is_whitespace() {
-            i += 1;
-            continue;
+        match chars[i] {
+            c if c.is_whitespace() => {
+                i += 1;
+                continue;
+            }
+            '(' => {
+                tokens.push(Token::Open);
+                i += 1;
+                continue;
+            }
+            ')' => {
+                tokens.push(Token::Close);
+                i += 1;
+                continue;
+            }
+            _ => {}
         }
         let mut negated = false;
         if chars[i] == '-' && chars.get(i + 1).is_some_and(|c| !c.is_whitespace()) {
-            negated = true;
             i += 1;
+            if chars[i] == '(' {
+                tokens.push(Token::Not);
+                continue;
+            }
+            negated = true;
         }
-        let name_end = (i..chars.len())
-            .find(|&j| !chars[j].is_alphabetic())
-            .unwrap_or(chars.len());
+        let name_end = field_name_end(&chars, i);
         if name_end > i && chars.get(name_end) == Some(&':') {
             let name: String = chars[i..name_end].iter().collect();
             if let Some(f) = field(&name) {
                 let (value, next) = read_value(&chars, name_end + 1);
                 i = next;
                 if let Some(term) = make_term(f, &value) {
-                    clauses.push(Clause { negated, term });
+                    tokens.push(Token::Clause(Clause { negated, term }));
                 }
                 continue;
             }
         }
+        let quoted = chars[i] == '"';
         let (value, next) = read_value(&chars, i);
         i = next;
+        if !negated && !quoted {
+            let op = match value.to_lowercase().as_str() {
+                "and" => Some(Token::And),
+                "or" => Some(Token::Or),
+                "not" => Some(Token::Not),
+                _ => None,
+            };
+            if let Some(op) = op {
+                tokens.push(op);
+                continue;
+            }
+        }
         if !value.trim().is_empty() {
-            clauses.push(Clause {
+            tokens.push(Token::Clause(Clause {
                 negated,
                 term: Term::Text {
                     field: TextField::Any,
                     text: value,
                 },
-            });
+            }));
         }
     }
-    clauses
+    tokens
 }
 
-/// Значение: в кавычках (`""` внутри — кавычка) или до пробела.
+/// Разбор по приоритетам: or < and (в том числе без связки) < not.
+struct Parser {
+    tokens: Vec<Token>,
+    pos: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.pos)
+    }
+
+    fn or(&mut self) -> Option<Expr> {
+        let mut items = Vec::new();
+        loop {
+            items.extend(self.and());
+            if self.peek() == Some(&Token::Or) {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        Expr::group(items, Expr::Or)
+    }
+
+    fn and(&mut self) -> Option<Expr> {
+        let mut items = Vec::new();
+        loop {
+            match self.peek() {
+                None | Some(Token::Or | Token::Close) => break,
+                Some(Token::And) => self.pos += 1,
+                Some(_) => items.extend(self.unary()),
+            }
+        }
+        Expr::group(items, Expr::And)
+    }
+
+    fn unary(&mut self) -> Option<Expr> {
+        let token = self.tokens.get(self.pos).cloned()?;
+        self.pos += 1;
+        match token {
+            Token::Not => self.unary().map(|e| Expr::Not(Box::new(e))),
+            Token::Open => {
+                let inner = self.or();
+                if self.peek() == Some(&Token::Close) {
+                    self.pos += 1;
+                }
+                inner
+            }
+            Token::Clause(clause) => Some(Expr::Clause(clause)),
+            Token::Close | Token::And | Token::Or => None,
+        }
+    }
+}
+
+/// Разбирает строку поиска. Ошибок не бывает: непонятное ищется как обычный текст,
+/// пустые и недописанные условия (`rating:`) и лишние скобки пропускаются. None — без условий.
+pub fn parse(input: &str) -> Option<Expr> {
+    let mut parser = Parser {
+        tokens: tokenize(input),
+        pos: 0,
+    };
+    let mut items = Vec::new();
+    while parser.pos < parser.tokens.len() {
+        items.extend(parser.or());
+        // Лишняя закрывающая скобка.
+        if parser.peek() == Some(&Token::Close) {
+            parser.pos += 1;
+        }
+    }
+    Expr::group(items, Expr::And)
+}
+
+/// Значение: в кавычках (`""` внутри — кавычка) или до пробела или скобки.
 fn read_value(chars: &[char], start: usize) -> (String, usize) {
     if chars.get(start) == Some(&'"') {
         let mut value = String::new();
@@ -163,7 +313,7 @@ fn read_value(chars: &[char], start: usize) -> (String, usize) {
         (value, k)
     } else {
         let end = (start..chars.len())
-            .find(|&k| chars[k].is_whitespace())
+            .find(|&k| chars[k].is_whitespace() || chars[k] == '(' || chars[k] == ')')
             .unwrap_or(chars.len());
         (chars[start..end].iter().collect(), end)
     }
@@ -208,6 +358,7 @@ fn make_term(f: Field, raw: &str) -> Option<Term> {
             text: value.to_string(),
         },
         Field::Language => Term::Language(value.to_lowercase()),
+        Field::Saved => Term::Saved(fold(value)),
         Field::Isbn => {
             let digits: String = value
                 .chars()
@@ -266,47 +417,156 @@ impl Filter {
     }
 }
 
-/// Строка поиска → условие SQL (таблица книг в запросе называется `b`).
+/// Запрос сохранённого поиска по имени (приведённому через fold).
+pub type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// Глубина подстановки сохранённых поисков друг в друга.
+const MAX_SAVED_DEPTH: usize = 8;
+
+/// Строка поиска → условие SQL (таблица книг в запросе называется `b`), без сохранённых поисков.
 pub fn filter(query: &str) -> Filter {
-    compile(&parse(query))
+    filter_with(query, &|_| None)
 }
 
-pub fn compile(clauses: &[Clause]) -> Filter {
+/// Строка поиска → условие SQL; `saved` даёт запросы сохранённых поисков.
+pub fn filter_with(query: &str, saved: Lookup<'_>) -> Filter {
+    let mut compiler = Compiler {
+        saved,
+        stack: Vec::new(),
+    };
+    let parts = match parse(query) {
+        None => Vec::new(),
+        // Условия верхнего уровня — отдельными частями WHERE (к ним добавляется курсор).
+        Some(Expr::And(items)) => compiler.and_parts(&items),
+        Some(expr) => compiler.sql(&expr).into_iter().collect(),
+    };
     let mut filter = Filter::default();
-    // Все положительные текстовые условия — один запрос к полнотекстовому индексу.
-    let positive: Vec<String> = clauses
-        .iter()
-        .filter(|c| !c.negated)
-        .filter_map(|c| match &c.term {
-            Term::Text { field, text } => fts_query(*field, text),
-            _ => None,
-        })
-        .collect();
-    if !positive.is_empty() {
-        filter
-            .conditions
-            .push("b.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)".into());
-        filter.params.push(Value::Text(positive.join(" AND ")));
+    for (sql, params) in parts {
+        filter.conditions.push(sql);
+        filter.params.extend(params);
     }
-    for clause in clauses {
-        match &clause.term {
-            Term::Text { field, text } => {
-                if clause.negated
-                    && let Some(q) = fts_query(*field, text)
-                {
-                    filter.conditions.push(
-                        "b.id NOT IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)".into(),
-                    );
-                    filter.params.push(Value::Text(q));
+    filter
+}
+
+/// Часть условия со своими параметрами.
+type Part = (String, Vec<Value>);
+
+struct Compiler<'a> {
+    saved: Lookup<'a>,
+    /// Сохранённые поиски, которые сейчас подставляются (защита от циклов).
+    stack: Vec<String>,
+}
+
+fn join(parts: Vec<Part>, op: &str) -> Part {
+    let mut sql = Vec::with_capacity(parts.len());
+    let mut params = Vec::new();
+    for (s, p) in parts {
+        sql.push(s);
+        params.extend(p);
+    }
+    (format!("({})", sql.join(op)), params)
+}
+
+impl Compiler<'_> {
+    /// Части группы «и»: все положительные текстовые условия — один запрос к полнотекстовому индексу.
+    fn and_parts(&mut self, items: &[Expr]) -> Vec<Part> {
+        let is_text = |e: &Expr| {
+            matches!(
+                e,
+                Expr::Clause(Clause {
+                    negated: false,
+                    term: Term::Text { .. }
+                })
+            )
+        };
+        let positive: Vec<String> = items
+            .iter()
+            .filter_map(|e| match e {
+                Expr::Clause(Clause {
+                    negated: false,
+                    term: Term::Text { field, text },
+                }) => fts_query(*field, text),
+                _ => None,
+            })
+            .collect();
+        let mut parts = Vec::new();
+        if !positive.is_empty() {
+            parts.push((
+                "b.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)".to_string(),
+                vec![Value::Text(positive.join(" AND "))],
+            ));
+        }
+        for item in items.iter().filter(|e| !is_text(e)) {
+            parts.extend(self.sql(item));
+        }
+        parts
+    }
+
+    /// Условие выражения; None — подходят все книги.
+    fn sql(&mut self, expr: &Expr) -> Option<Part> {
+        match expr {
+            Expr::Clause(clause) => self.clause(clause),
+            Expr::And(items) => {
+                let mut parts = self.and_parts(items);
+                match parts.len() {
+                    0 => None,
+                    1 => parts.pop(),
+                    _ => Some(join(parts, " AND ")),
                 }
             }
+            Expr::Or(items) => {
+                let mut parts = Vec::with_capacity(items.len());
+                for item in items {
+                    // Ветка без условий подходит ко всем книгам — и всё «или» тоже.
+                    parts.push(self.sql(item)?);
+                }
+                Some(join(parts, " OR "))
+            }
+            Expr::Not(inner) => Some(match self.sql(inner) {
+                Some((sql, params)) => (format!("NOT ({sql})"), params),
+                None => ("0".into(), Vec::new()),
+            }),
+        }
+    }
+
+    fn clause(&mut self, clause: &Clause) -> Option<Part> {
+        let not = if clause.negated { "NOT " } else { "" };
+        match &clause.term {
+            Term::Text { field, text } => {
+                let query = fts_query(*field, text)?;
+                Some((
+                    format!("b.id {not}IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)"),
+                    vec![Value::Text(query)],
+                ))
+            }
+            Term::Saved(name) => Some(self.saved(name, clause.negated)),
             term => {
-                let condition = condition(term, clause.negated, &mut filter.params);
-                filter.conditions.push(condition);
+                let mut params = Vec::new();
+                let sql = condition(term, clause.negated, &mut params);
+                Some((sql, params))
             }
         }
     }
-    filter
+
+    /// Сохранённый поиск: его запрос в скобках. Неизвестный или зациклившийся — ни одной книги.
+    fn saved(&mut self, name: &str, negated: bool) -> Part {
+        let nothing = || (if negated { "1" } else { "0" }.to_string(), Vec::new());
+        if self.stack.iter().any(|n| n == name) || self.stack.len() >= MAX_SAVED_DEPTH {
+            return nothing();
+        }
+        let Some(query) = (self.saved)(name) else {
+            return nothing();
+        };
+        self.stack.push(name.to_string());
+        let part = parse(&query).and_then(|expr| self.sql(&expr));
+        self.stack.pop();
+        match (part, negated) {
+            (Some((sql, params)), false) => (format!("({sql})"), params),
+            (Some((sql, params)), true) => (format!("NOT ({sql})"), params),
+            (None, false) => ("1".into(), Vec::new()),
+            (None, true) => ("0".into(), Vec::new()),
+        }
+    }
 }
 
 /// Запрос FTS5: фраза по началу слов в нужных столбцах. None — если в тексте нет ни буквы, ни цифры.
@@ -393,7 +653,9 @@ fn condition(term: &Term, negated: bool, params: &mut Vec<Value>) -> String {
             params.push(Value::Text(like_pattern(digits)));
             format!("{not}(coalesce(b.isbn, '') LIKE ? ESCAPE '\\')")
         }
-        Term::Text { .. } => unreachable!("текстовые условия собираются в запрос FTS"),
+        Term::Text { .. } | Term::Saved(_) => {
+            unreachable!("текст и сохранённые поиски разбирает Compiler")
+        }
     }
 }
 
@@ -401,75 +663,106 @@ fn condition(term: &Term, negated: bool, params: &mut Vec<Value>) -> String {
 mod tests {
     use super::*;
 
-    fn text(t: &str) -> Clause {
-        Clause {
+    fn text(t: &str) -> Expr {
+        Expr::Clause(Clause {
             negated: false,
             term: Term::Text {
                 field: TextField::Any,
                 text: t.into(),
             },
-        }
+        })
+    }
+
+    fn term(negated: bool, term: Term) -> Expr {
+        Expr::Clause(Clause { negated, term })
     }
 
     #[test]
     fn parses_words_phrases_and_fields() {
-        let clauses =
+        let expr =
             parse(r#"война "и мир" author:толст tag:"=Русская классика" -format:pdf rating:>=4"#);
         assert_eq!(
-            clauses,
-            vec![
+            expr,
+            Some(Expr::And(vec![
                 text("война"),
                 text("и мир"),
-                Clause {
-                    negated: false,
-                    term: Term::Author(Match::Contains("толст".into()))
-                },
-                Clause {
-                    negated: false,
-                    term: Term::Tag(Match::Exact("русская классика".into()))
-                },
-                Clause {
-                    negated: true,
-                    term: Term::Format("PDF".into())
-                },
-                Clause {
-                    negated: false,
-                    term: Term::Rating(Cmp::Ge, 4)
-                },
-            ]
+                term(false, Term::Author(Match::Contains("толст".into()))),
+                term(false, Term::Tag(Match::Exact("русская классика".into()))),
+                term(true, Term::Format("PDF".into())),
+                term(false, Term::Rating(Cmp::Ge, 4)),
+            ]))
         );
     }
 
     #[test]
     fn russian_field_names_and_quotes_inside_values() {
-        let clauses = parse(r#"автор:"=Лев Толстой" серия:маяк тег:"a ""b""""#);
+        let Some(Expr::And(items)) = parse(r#"автор:"=Лев Толстой" серия:маяк тег:"a ""b""""#)
+        else {
+            panic!("ожидалось «и»");
+        };
         assert_eq!(
-            clauses[0].term,
-            Term::Author(Match::Exact("лев толстой".into()))
+            items[0],
+            term(false, Term::Author(Match::Exact("лев толстой".into())))
         );
         assert_eq!(
-            clauses[1].term,
-            Term::Series(Match::Contains("маяк".into()))
+            items[1],
+            term(false, Term::Series(Match::Contains("маяк".into())))
         );
         assert_eq!(
-            clauses[2].term,
-            Term::Tag(Match::Contains(r#"a "b""#.into()))
+            items[2],
+            term(false, Term::Tag(Match::Contains(r#"a "b""#.into())))
         );
     }
 
     #[test]
     fn unknown_fields_and_unfinished_terms_are_text_or_skipped() {
-        assert_eq!(parse("foo:bar"), vec![text("foo:bar")]);
-        assert_eq!(parse("rating: author:"), vec![]);
-        assert_eq!(parse("rating:9"), vec![]);
-        assert_eq!(parse("-"), vec![text("-")]);
-        assert_eq!(parse("   "), vec![]);
+        assert_eq!(parse("foo:bar"), Some(text("foo:bar")));
+        assert_eq!(parse("rating: author:"), None);
+        assert_eq!(parse("rating:9"), None);
+        assert_eq!(parse("-"), Some(text("-")));
+        assert_eq!(parse("   "), None);
+        assert_eq!(parse("()"), None);
+        assert_eq!(parse("or and not"), None);
+    }
+
+    #[test]
+    fn operators_precedence_and_parentheses() {
+        let a = || term(false, Term::Tag(Match::Contains("a".into())));
+        let b = || term(false, Term::Tag(Match::Contains("b".into())));
+        let c = || term(false, Term::Tag(Match::Contains("c".into())));
+        assert_eq!(
+            parse("tag:a or tag:b tag:c"),
+            Some(Expr::Or(vec![a(), Expr::And(vec![b(), c()])]))
+        );
+        assert_eq!(
+            parse("(tag:a OR tag:b) and tag:c"),
+            Some(Expr::And(vec![Expr::Or(vec![a(), b()]), c()]))
+        );
+        assert_eq!(
+            parse("not tag:a -(tag:b or tag:c)"),
+            Some(Expr::And(vec![
+                Expr::Not(Box::new(a())),
+                Expr::Not(Box::new(Expr::Or(vec![b(), c()]))),
+            ]))
+        );
+        // Незакрытая и лишняя скобки не мешают.
+        assert_eq!(parse("(tag:a or tag:b"), Some(Expr::Or(vec![a(), b()])));
+        assert_eq!(parse("tag:a) tag:b"), Some(Expr::And(vec![a(), b()])));
+        // Скобка обрывает значение без кавычек; слова-связки в кавычках — обычный текст.
+        assert_eq!(parse("(tag:a)"), Some(a()));
+        assert_eq!(parse(r#""or""#), Some(text("or")));
     }
 
     #[test]
     fn formats_have_aliases() {
-        assert_eq!(parse("format:fb2.zip")[0].term, Term::Format("FBZ".into()));
-        assert_eq!(parse("формат:Epub")[0].term, Term::Format("EPUB".into()));
+        assert_eq!(
+            parse("format:fb2.zip"),
+            Some(term(false, Term::Format("FBZ".into())))
+        );
+        assert_eq!(
+            parse("формат:Epub"),
+            Some(term(false, Term::Format("EPUB".into())))
+        );
     }
 
     #[test]
@@ -481,6 +774,47 @@ mod tests {
             Value::Text(r#"{title authors series tags} : "война" * AND {title authors series tags} : "мир" *"#.into())
         );
         assert!(f.conditions[1].starts_with("b.id NOT IN"));
+    }
+
+    #[test]
+    fn compiles_or_and_not_with_params_in_order() {
+        let f = filter("(tag:a or rating:5) not format:pdf");
+        assert_eq!(f.conditions.len(), 2);
+        assert!(f.conditions[0].contains(" OR "), "{}", f.conditions[0]);
+        assert!(f.conditions[1].starts_with("NOT ("), "{}", f.conditions[1]);
+        assert_eq!(
+            f.params,
+            vec![
+                Value::Text("%a%".into()),
+                Value::Integer(5),
+                Value::Text("PDF".into())
+            ]
+        );
+        // Ветка «или» без условий — подходят все книги.
+        assert!(filter("tag:a or —").conditions.is_empty());
+    }
+
+    #[test]
+    fn expands_saved_searches_and_stops_cycles() {
+        let saved = |name: &str| match name {
+            "фантастика" => Some("tag:фантаст or tag:фэнтези".to_string()),
+            "цикл" => Some("search:цикл tag:x".to_string()),
+            _ => None,
+        };
+        let f = filter_with("поиск:Фантастика rating:5", &saved);
+        assert_eq!(f.conditions.len(), 2);
+        assert!(
+            f.conditions[0].starts_with("((b.id IN"),
+            "{}",
+            f.conditions[0]
+        );
+        assert_eq!(f.params.len(), 3);
+        let negated = filter_with("-search:фантастика", &saved);
+        assert!(negated.conditions[0].starts_with("NOT ("));
+        // Неизвестный — ни одной книги; цикл обрывается.
+        assert_eq!(filter_with("search:нет", &saved).conditions, vec!["0"]);
+        let cycle = filter_with("search:цикл", &saved);
+        assert!(cycle.conditions[0].contains('0'), "{:?}", cycle.conditions);
     }
 
     #[test]

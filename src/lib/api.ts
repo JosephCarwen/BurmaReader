@@ -62,7 +62,7 @@ export interface BookDetails {
   path: string;
 }
 
-export type FilterKey = 'authors' | 'series' | 'tags' | 'formats' | 'rating';
+export type FilterKey = 'authors' | 'series' | 'tags' | 'formats' | 'rating' | 'saved';
 
 export interface FilterCategoryData {
   key: FilterKey;
@@ -71,8 +71,25 @@ export interface FilterCategoryData {
 
 export interface LibraryInfo {
   path: string;
+  /** Книг в библиотеке (в текущей виртуальной библиотеке, если она выбрана). */
   total: number;
+  virtualLibrary: string | null;
   error: ApiError | null;
+}
+
+/** Сохранённый поиск или виртуальная библиотека. */
+export interface NamedSearch {
+  name: string;
+  query: string;
+}
+
+export type SearchKind = 'saved' | 'virtual';
+
+export interface SearchesInfo {
+  saved: NamedSearch[];
+  virtualLibraries: NamedSearch[];
+  /** Текущая виртуальная библиотека. */
+  current: string | null;
 }
 
 export type SortColumnApi =
@@ -204,6 +221,13 @@ export const api = {
   /** Ставит изменение книг в очередь фоновых заданий; возвращает номер задания (итог — EditResult). */
   updateBooks: (ids: number[], changes: BulkChanges) => invoke<number>('update_books', { ids, changes }),
   jobs: () => invoke<JobInfo[]>('jobs'),
+  searches: () => invoke<SearchesInfo>('searches'),
+  /** Сохраняет поиск; previous — прежнее имя при переименовании. Возвращает имя, как сохранено. */
+  saveSearch: (kind: SearchKind, name: string, query: string, previous: string | null = null) =>
+    invoke<string>('save_search', { kind, name, query, previous }),
+  removeSearch: (kind: SearchKind, name: string) => invoke<void>('remove_search', { kind, name }),
+  /** Выбирает виртуальную библиотеку (null — все книги). */
+  setVirtualLibrary: (name: string | null) => invoke<LibraryInfo>('set_virtual_library', { name }),
   cancelJob: (id: number) => invoke<void>('cancel_job', { id }),
   /** Ставит обложку из файла картинки; возвращает новую версию обложки. */
   setCover: (id: number, path: string) => invoke<number>('set_cover', { id, path }),

@@ -7,6 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 use super::search::{self, Filter};
+use super::searches::{self, SearchKind};
 use crate::error::{Error, Result};
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -97,9 +98,19 @@ pub fn count_books(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("SELECT count(*) FROM books", [], |r| r.get(0))?)
 }
 
+/// Условие для строки поиска; сохранённые поиски (`search:имя`) берутся из базы.
+fn filter(conn: &Connection, query: &str) -> Filter {
+    search::filter_with(query, &|name| {
+        searches::get(conn, SearchKind::Saved, name)
+            .ok()
+            .flatten()
+            .map(|s| s.query)
+    })
+}
+
 /// Число книг, подходящих под строку поиска.
 pub fn count_matching(conn: &Connection, query: &str) -> Result<i64> {
-    count(conn, &search::filter(query))
+    count(conn, &filter(conn, query))
 }
 
 fn count(conn: &Connection, filter: &Filter) -> Result<i64> {
@@ -119,7 +130,7 @@ pub fn list_books(
     after: Option<&Cursor>,
     with_total: bool,
 ) -> Result<BookPage> {
-    let filter = search::filter(query);
+    let filter = filter(conn, query);
     let (ids, next) = page_ids(conn, sort, &filter, offset, limit, after)?;
     let rows = rows_by_ids(conn, &ids)?;
     let total = if with_total {
@@ -138,7 +149,7 @@ pub fn book_ids(
     offset: u32,
     limit: u32,
 ) -> Result<Vec<i64>> {
-    Ok(page_ids(conn, sort, &search::filter(query), offset, limit, None)?.0)
+    Ok(page_ids(conn, sort, &filter(conn, query), offset, limit, None)?.0)
 }
 
 /// Первый шаг выдачи: только id и ключи сортировки (по индексу, без тяжёлых подзапросов).
@@ -380,37 +391,69 @@ pub struct FilterCategory {
     pub items: Vec<FilterItem>,
 }
 
-/// Дерево фильтров: значения категорий и число книг у каждого.
-pub fn filter_tree(conn: &Connection) -> Result<Vec<FilterCategory>> {
-    let queries: [(&'static str, &str); 5] = [
+/// Дерево фильтров: значения категорий и число книг у каждого — среди книг, подходящих
+/// под `scope` (поиск текущей виртуальной библиотеки; пустой — вся библиотека).
+pub fn filter_tree(conn: &Connection, scope: &str) -> Result<Vec<FilterCategory>> {
+    let scope = filter(conn, scope);
+    // Книги в пределах scope: подзапрос, общий для всех категорий.
+    let books = (!scope.conditions.is_empty())
+        .then(|| format!("SELECT b.id FROM books b{}", scope.where_clause()));
+    let within = |column: &str| {
+        books
+            .as_ref()
+            .map_or_else(String::new, |b| format!(" WHERE {column} IN ({b})"))
+    };
+    let queries: [(&'static str, String); 5] = [
         (
             "authors",
-            "SELECT a.name, count(*) FROM authors a JOIN book_authors ba ON ba.author_id = a.id
-             GROUP BY a.id ORDER BY a.sort, a.name",
+            format!(
+                "SELECT a.name, count(*) FROM authors a JOIN book_authors ba ON ba.author_id = a.id{}
+                 GROUP BY a.id ORDER BY a.sort, a.name",
+                within("ba.book_id")
+            ),
         ),
         (
             "series",
-            "SELECT s.name, count(*) FROM series s JOIN books b ON b.series_id = s.id GROUP BY s.id ORDER BY s.sort",
+            format!(
+                "SELECT s.name, count(*) FROM series s JOIN books b ON b.series_id = s.id{}
+                 GROUP BY s.id ORDER BY s.sort",
+                within("b.id")
+            ),
         ),
         (
             "tags",
-            "SELECT t.name, count(*) FROM tags t JOIN book_tags bt ON bt.tag_id = t.id GROUP BY t.id ORDER BY t.sort",
+            format!(
+                "SELECT t.name, count(*) FROM tags t JOIN book_tags bt ON bt.tag_id = t.id{}
+                 GROUP BY t.id ORDER BY t.sort",
+                within("bt.book_id")
+            ),
         ),
         (
             "formats",
-            "SELECT format, count(*) FROM formats GROUP BY format ORDER BY format",
+            format!(
+                "SELECT f.format, count(*) FROM formats f{} GROUP BY f.format ORDER BY f.format",
+                within("f.book_id")
+            ),
         ),
         (
             "rating",
-            "SELECT CAST(rating AS TEXT), count(*) FROM books GROUP BY rating ORDER BY rating DESC",
+            format!(
+                "SELECT CAST(b.rating AS TEXT), count(*) FROM books b{} GROUP BY b.rating ORDER BY b.rating DESC",
+                within("b.id")
+            ),
         ),
     ];
     queries
         .into_iter()
         .map(|(key, sql)| {
-            let mut stmt = conn.prepare_cached(sql)?;
+            let mut stmt = conn.prepare_cached(&sql)?;
+            let params = if books.is_some() {
+                scope.params.as_slice()
+            } else {
+                &[]
+            };
             let items = stmt
-                .query_map([], |r| {
+                .query_map(params_from_iter(params), |r| {
                     Ok(FilterItem {
                         name: r.get(0)?,
                         count: r.get(1)?,

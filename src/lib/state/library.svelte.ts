@@ -56,8 +56,10 @@ class LibraryState {
   path = $state('');
   error = $state<ApiError | null>(null);
   loaded = $state(false);
-  /** Книг в библиотеке всего. */
+  /** Книг в библиотеке всего (в текущей виртуальной библиотеке, если она выбрана). */
   libraryTotal = $state(0);
+  /** Текущая виртуальная библиотека. */
+  virtualLibrary = $state<string | null>(null);
   /** Книг в текущем списке (с учётом поиска). */
   total = $state(0);
   /** Растёт при каждой загруженной порции — таблица и сетка перечитывают строки. */
@@ -132,6 +134,7 @@ class LibraryState {
         this.path = info.path;
         this.error = info.error;
         this.libraryTotal = info.total;
+        this.virtualLibrary = info.virtualLibrary;
       }
       if (!page && !info?.error) throw listError;
       this.#apply(request, page ?? { rows: [], next: null, total: 0 });
@@ -180,6 +183,13 @@ class LibraryState {
     this.clearSelection();
     this.query = '';
     await this.#reload({ query: '', sort: this.#requested.sort, fresh: true, withInfo: true });
+    this.dataVersion++;
+  }
+
+  /** Сменилась виртуальная библиотека: список с начала, выделение сбрасывается. */
+  async rescope(): Promise<void> {
+    this.clearSelection();
+    await this.#reload({ ...this.#requested, fresh: true, withInfo: true });
     this.dataVersion++;
   }
 

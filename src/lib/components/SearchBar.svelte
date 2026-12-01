@@ -1,9 +1,17 @@
 <script lang="ts">
+  import { ask } from '@tauri-apps/plugin-dialog';
+  import BookmarkPlus from '@lucide/svelte/icons/bookmark-plus';
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import LibraryBig from '@lucide/svelte/icons/library-big';
   import Search from '@lucide/svelte/icons/search';
   import X from '@lucide/svelte/icons/x';
   import { tick } from 'svelte';
+  import { errorText } from '../errors';
   import { t } from '../i18n';
   import { library } from '../state/library.svelte';
+  import { searches } from '../state/searches.svelte';
+  import { ui } from '../state/ui.svelte';
+  import ContextMenu, { type MenuEntry } from './ContextMenu.svelte';
 
   /** Поиск по мере ввода запускается, когда набор замер на этот срок; Enter — сразу. */
   const SEARCH_DELAY_MS = 120;
@@ -98,6 +106,64 @@
     input.focus();
   }
 
+  // --- Виртуальная библиотека ---
+
+  let vlMenu = $state<{ x: number; y: number } | null>(null);
+
+  function use(name: string | null) {
+    searches.useVirtual(name).catch((err: unknown) => ui.notify(errorText(err)));
+  }
+
+  async function removeVirtual(name: string) {
+    const confirmed = await ask(t.virtualLibrary.removeConfirm(name), { title: t.virtualLibrary.title, kind: 'warning' });
+    if (confirmed) await searches.remove('virtual', name).catch((err: unknown) => ui.notify(errorText(err)));
+  }
+
+  const vlItems = $derived.by((): MenuEntry[] => {
+    const current = searches.virtualLibraries.find((v) => v.name === library.virtualLibrary) ?? null;
+    const query = library.query.trim();
+    const items: MenuEntry[] = [
+      { kind: 'title', label: t.virtualLibrary.title },
+      { kind: 'radio', label: t.virtualLibrary.all, checked: current === null, action: () => use(null) },
+      ...searches.virtualLibraries.map(
+        (v): MenuEntry => ({ kind: 'radio', label: v.name, checked: v === current, action: () => use(v.name) }),
+      ),
+      { kind: 'separator' },
+      {
+        kind: 'action',
+        label: t.virtualLibrary.createFromSearch,
+        disabled: !query,
+        action: () => (ui.searchDialog = { kind: 'virtual', initial: { name: '', query }, previous: null }),
+      },
+      {
+        kind: 'action',
+        label: t.virtualLibrary.create,
+        action: () => (ui.searchDialog = { kind: 'virtual', initial: { name: '', query: '' }, previous: null }),
+      },
+    ];
+    if (current) {
+      items.push(
+        {
+          kind: 'action',
+          label: t.virtualLibrary.edit(current.name),
+          action: () => (ui.searchDialog = { kind: 'virtual', initial: { ...current }, previous: current.name }),
+        },
+        { kind: 'action', label: t.virtualLibrary.remove(current.name), action: () => void removeVirtual(current.name) },
+      );
+    }
+    return items;
+  });
+
+  function openVlMenu(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    vlMenu = { x: r.left, y: r.bottom + 4 };
+  }
+
+  function saveSearch() {
+    const query = library.query.trim();
+    if (query) ui.searchDialog = { kind: 'saved', initial: { name: '', query }, previous: null };
+  }
+
   function onWindowKeydown(e: KeyboardEvent) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
       e.preventDefault();
@@ -110,6 +176,18 @@
 <svelte:window onkeydown={onWindowKeydown} />
 
 <div class="searchbar">
+  <button
+    class="vl"
+    class:active={library.virtualLibrary !== null}
+    title={t.virtualLibrary.hint}
+    aria-haspopup="menu"
+    aria-expanded={vlMenu !== null}
+    onclick={openVlMenu}
+  >
+    <LibraryBig size={16} />
+    <span class="vl-name">{library.virtualLibrary ?? t.virtualLibrary.all}</span>
+    <ChevronDown size={14} />
+  </button>
   <div class="field" class:open>
     <Search size={16} class="search-icon" />
     <input
@@ -136,6 +214,9 @@
       onblur={() => (focused = false)}
     />
     {#if library.query}
+      <button class="icon-button" title={t.search.save} aria-label={t.search.save} onclick={saveSearch}>
+        <BookmarkPlus size={15} />
+      </button>
       <button class="icon-button clear" title={t.search.clear} aria-label={t.search.clear} onclick={clear}>
         <X size={14} />
       </button>
@@ -171,14 +252,50 @@
   </div>
 </div>
 
+{#if vlMenu}
+  <ContextMenu x={vlMenu.x} y={vlMenu.y} items={vlItems} onclose={() => (vlMenu = null)} />
+{/if}
+
 <style>
   .searchbar {
+    display: flex;
+    gap: 6px;
     padding: 6px 8px 8px;
     background: var(--panel);
   }
 
+  .vl {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    max-width: 240px;
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text-muted);
+  }
+
+  .vl:hover {
+    background: var(--hover);
+  }
+
+  .vl.active {
+    border-color: var(--accent);
+    color: var(--text);
+  }
+
+  .vl-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .field {
     position: relative;
+    flex: 1;
     display: flex;
     align-items: center;
     height: 30px;

@@ -30,6 +30,10 @@
     <span class="sep">·</span>
     <span>{t.status.selected(library.selected.size)}</span>
   {/if}
+  {#if library.virtualLibrary}
+    <span class="sep">·</span>
+    <span>{t.virtualLibrary.status(library.virtualLibrary)}</span>
+  {/if}
 
   {#if importer.running}
     <div class="import" role="status">

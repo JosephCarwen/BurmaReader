@@ -225,7 +225,10 @@ impl Jobs {
                         inner.running = Some((info, q.cancel.clone()));
                         break q;
                     }
-                    inner = self.wake.wait(inner).unwrap_or_else(PoisonError::into_inner);
+                    inner = self
+                        .wake
+                        .wait(inner)
+                        .unwrap_or_else(PoisonError::into_inner);
                 }
             };
             let mut info = queued.info;
@@ -240,7 +243,10 @@ impl Jobs {
             };
             let outcome = catch_unwind(AssertUnwindSafe(|| (queued.work)(&job)));
             let cancelled = job.cancelled();
-            let mut info = job.info.into_inner().unwrap_or_else(PoisonError::into_inner);
+            let mut info = job
+                .info
+                .into_inner()
+                .unwrap_or_else(PoisonError::into_inner);
             match outcome {
                 Ok(Ok(result)) => {
                     info.state = if cancelled {
@@ -322,7 +328,11 @@ mod tests {
             )
             .unwrap();
         let second = jobs
-            .submit(reporter.clone(), "test", Box::new(|_| Ok(serde_json::Value::Null)))
+            .submit(
+                reporter.clone(),
+                "test",
+                Box::new(|_| Ok(serde_json::Value::Null)),
+            )
             .unwrap();
         wait_state(&rx, first, JobState::Running);
         assert!(jobs.busy());

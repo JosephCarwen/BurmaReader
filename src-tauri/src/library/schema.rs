@@ -8,7 +8,7 @@ type Migration = fn(&Transaction<'_>) -> Result<()>;
 
 /// Миграции по порядку; индекс + 1 = версия схемы после применения.
 /// Выпущенные миграции не менять: только добавлять новые.
-const MIGRATIONS: &[Migration] = &[migration_1, migration_2, migration_3];
+const MIGRATIONS: &[Migration] = &[migration_1, migration_2, migration_3, migration_4];
 
 fn migration_1(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(MIGRATION_1)?;
@@ -22,6 +22,11 @@ fn migration_2(tx: &Transaction<'_>) -> Result<()> {
 
 fn migration_3(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(MIGRATION_3)?;
+    Ok(())
+}
+
+fn migration_4(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(MIGRATION_4)?;
     Ok(())
 }
 
@@ -205,6 +210,21 @@ ALTER TABLE bookmarks ADD COLUMN percent REAL NOT NULL DEFAULT 0;
 ALTER TABLE bookmarks ADD COLUMN excerpt TEXT;
 DROP INDEX bookmarks_book;
 CREATE INDEX bookmarks_book ON bookmarks(book_id, format, percent);
+";
+
+/// Этап 5: сохранённые поиски и виртуальные библиотеки (имена без учёта регистра: key = fold(name)).
+const MIGRATION_4: &str = r"
+CREATE TABLE saved_searches (
+    key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    query TEXT NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE virtual_libraries (
+    key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    query TEXT NOT NULL
+) WITHOUT ROWID;
 ";
 
 /// Приводит схему к последней версии.
