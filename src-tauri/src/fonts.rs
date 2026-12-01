@@ -60,3 +60,17 @@ pub fn system_families() -> Vec<String> {
 pub fn system_families() -> Vec<String> {
     Vec::new()
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    #[test]
+    fn lists_system_fonts() {
+        let names = super::system_families();
+        assert!(names.iter().any(|name| name == "Segoe UI"), "{names:?}");
+        assert!(
+            names
+                .windows(2)
+                .all(|pair| pair[0].to_lowercase() <= pair[1].to_lowercase())
+        );
+    }
+}
