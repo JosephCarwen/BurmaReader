@@ -121,17 +121,26 @@ export async function killTree(child) {
   await exited;
 }
 
-/** Подключение к странице окна через протокол отладки Chromium (порт из --remote-debugging-port). */
-export async function connectCdp(port) {
+/** Страницы окон (протокол отладки Chromium); match — отбор по адресу страницы. */
+export async function listPages(port, match = () => true) {
+  try {
+    const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    return list.filter((t) => t.type === 'page' && match(t.url));
+  } catch {
+    return []; // порт ещё не открыт
+  }
+}
+
+/**
+ * Подключение к странице окна через протокол отладки Chromium (порт из --remote-debugging-port).
+ * match — отбор страницы по адресу (по умолчанию первая).
+ */
+export async function connectCdp(port, match = () => true, timeoutMs = 10_000) {
   let targets = [];
-  for (let i = 0; i < 100 && targets.length === 0; i++) {
-    try {
-      const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-      targets = list.filter((t) => t.type === 'page');
-    } catch {
-      // порт ещё не открыт
-    }
-    if (targets.length === 0) await sleep(100);
+  const until = Date.now() + timeoutMs;
+  while (targets.length === 0 && Date.now() < until) {
+    targets = await listPages(port, match);
+    if (targets.length === 0) await sleep(20);
   }
   if (targets.length === 0) throw new Error('страница окна не найдена');
   const ws = new WebSocket(targets[0].webSocketDebuggerUrl);
