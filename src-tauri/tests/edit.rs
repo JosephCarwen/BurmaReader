@@ -1088,10 +1088,21 @@ fn exports_files_and_csv() {
     let options = ExportOptions {
         target: out.path().to_path_buf(),
         template: "{author}/{title}".into(),
-        formats: vec![],
+        formats: None,
         cover: true,
         opf: true,
     };
+    // В папку библиотеки не сохраняем.
+    let inside = ExportOptions {
+        target: f.lib.root().join("Экспорт"),
+        ..options.clone()
+    };
+    assert!(export::export_files(&conn, &f.lib, &ids, &inside, &mut tick).is_err());
+    assert!(!f.lib.root().join("Экспорт").exists());
+    // Поиск по номерам.
+    assert_eq!(f.ids(&format!("id:{},{}", ids[1], ids[0])).len(), 2);
+    assert_eq!(f.ids(&format!("-id:{}", ids[0])).len(), 6);
+
     let r = export::export_files(&conn, &f.lib, &ids, &options, &mut tick).unwrap();
     assert_eq!(r.books, 7);
     assert_eq!(r.failed, 0);
@@ -1106,7 +1117,7 @@ fn exports_files_and_csv() {
     assert!(dir.is_dir(), "{}", dir.display());
     // Только выбранные форматы; повторный экспорт не затирает файлы, а добавляет « (2)».
     let only_fb2 = ExportOptions {
-        formats: vec!["fb2".into()],
+        formats: Some(vec!["fb2".into()]),
         cover: false,
         opf: false,
         ..options.clone()

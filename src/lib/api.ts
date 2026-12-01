@@ -253,6 +253,47 @@ export interface JobInfo {
   result: unknown;
 }
 
+/** Запись отчёта проверки о книге; detail — формат, путь или файл обложки. */
+export interface BookIssue {
+  id: number;
+  title: string;
+  detail: string;
+}
+
+/** Отчёт проверки библиотеки (library/check.rs). В каждом разделе не больше 1000 записей. */
+export interface CheckReport {
+  books: number;
+  database: string[];
+  missingDirs: BookIssue[];
+  missingFiles: BookIssue[];
+  wrongSizes: BookIssue[];
+  noFormats: BookIssue[];
+  missingCovers: BookIssue[];
+  missingThumbs: BookIssue[];
+  /** Пути от корня библиотеки через «/». */
+  extraFiles: string[];
+  extraDirs: string[];
+  truncated: boolean;
+}
+
+export type LibraryFix = 'missingFiles' | 'wrongSizes' | 'missingCovers' | 'missingThumbs';
+
+export interface ExportOptions {
+  target: string;
+  /** Путь файла без расширения: части через «/». */
+  template: string;
+  /** null — все форматы. */
+  formats: string[] | null;
+  cover: boolean;
+  opf: boolean;
+}
+
+export interface ExportResult {
+  books: number;
+  files: number;
+  failed: number;
+}
+
 export interface UiStats {
   frames: number;
   maxFrameMs: number;
@@ -323,6 +364,16 @@ export const api = {
   folderTemplate: () => invoke<{ template: string; default: string; fields: string[] }>('folder_template'),
   /** Новый шаблон папок: книги переносятся фоновым заданием (возвращает его номер). */
   setFolderTemplate: (template: string) => invoke<number>('set_folder_template', { template }),
+  /** Проверка библиотеки — фоновое задание (итог — CheckReport). */
+  checkLibrary: () => invoke<number>('check_library'),
+  /** Исправляет записи отчёта; возвращает, сколько исправлено. */
+  fixLibrary: (what: LibraryFix, issues: BookIssue[]) => invoke<number>('fix_library', { what, issues }),
+  /** Лишние файлы и папки — в корзину; возвращает, сколько не удалось. */
+  trashExtra: (paths: string[]) => invoke<number>('trash_extra', { paths }),
+  /** Сохранение файлов книг на диск — фоновое задание (итог — ExportResult). */
+  exportBooks: (ids: number[], options: ExportOptions) => invoke<number>('export_books', { ids, options }),
+  /** Таблица CSV — фоновое задание (итог — число книг). */
+  exportCsv: (ids: number[], path: string) => invoke<number>('export_csv', { ids, path }),
   setCoverBytes: (id: number, bytes: Uint8Array) =>
     invoke<number>('set_cover_bytes', bytes, { headers: { 'book-id': String(id) } }),
   /** Выбирает виртуальную библиотеку (null — все книги). */

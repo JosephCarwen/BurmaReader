@@ -311,11 +311,17 @@ pub fn fix(conn: &mut Connection, lib: &Library, what: Fix, issues: &[BookIssue]
                 opf::mark(&tx, issue.id)?;
             }
             Fix::MissingThumbs => {
-                let Ok(bytes) = fs::read(&full) else {
+                // Обложку, которую не прочитать, пропускаем: она останется в отчёте.
+                let Some(cover) = fs::read(&full).ok().and_then(|b| covers::prepare(b).ok()) else {
                     continue;
                 };
-                let cover = covers::prepare(bytes)?;
-                fs::write(lib.thumb_path(issue.id), &cover.thumbnail)?;
+                let thumb = lib.thumb_path(issue.id);
+                if let Some(dir) = thumb.parent() {
+                    let _ = fs::create_dir_all(dir);
+                }
+                if fs::write(&thumb, &cover.thumbnail).is_err() {
+                    continue;
+                }
             }
             _ => continue,
         }

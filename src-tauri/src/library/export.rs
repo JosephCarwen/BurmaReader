@@ -14,7 +14,7 @@ use super::queries::{self, BookDetails};
 use super::sort;
 use super::write::unique_name;
 use super::{Library, opf};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::formats::Format;
 
 /// Шаблон экспорта по умолчанию: папка автора, файлы по названию.
@@ -26,9 +26,9 @@ pub struct ExportOptions {
     pub target: PathBuf,
     /// Путь файла без расширения: части через «/», последняя — имя.
     pub template: String,
-    /// Какие форматы (пусто — все).
+    /// Какие форматы (None — все).
     #[serde(default)]
-    pub formats: Vec<String>,
+    pub formats: Option<Vec<String>>,
     #[serde(default)]
     pub cover: bool,
     #[serde(default)]
@@ -66,8 +66,14 @@ pub fn export_files(
     options: &ExportOptions,
     tick: Tick<'_>,
 ) -> Result<ExportResult> {
+    if inside_library(lib, &options.target) {
+        return Err(Error::InvalidInput("target".into()));
+    }
     let template = FolderTemplate::parse_export(&options.template)?;
-    let wanted: Vec<String> = options.formats.iter().map(|f| f.to_uppercase()).collect();
+    let wanted: Option<Vec<String>> = options
+        .formats
+        .as_ref()
+        .map(|list| list.iter().map(|f| f.to_uppercase()).collect());
     let mut result = ExportResult::default();
     let total = ids.len() as u64;
     for (n, &id) in ids.iter().enumerate() {
@@ -100,7 +106,7 @@ pub fn export_files(
             }
         };
         for f in &d.formats {
-            if !wanted.is_empty() && !wanted.contains(&f.format) {
+            if wanted.as_ref().is_some_and(|w| !w.contains(&f.format)) {
                 continue;
             }
             let extension = Format::from_code(&f.format).map_or("bin", Format::extension);
@@ -126,6 +132,19 @@ pub fn export_files(
     }
     tick(total, total)?;
     Ok(result)
+}
+
+/// Папка внутри библиотеки (или она сама): туда не сохраняем — проверка библиотеки сочла бы
+/// файлы лишними.
+pub fn inside_library(lib: &Library, target: &Path) -> bool {
+    let norm = |p: &Path| {
+        let mut s = p.to_string_lossy().replace('\\', "/").to_lowercase();
+        if !s.ends_with('/') {
+            s.push('/');
+        }
+        s
+    };
+    norm(target).starts_with(&norm(lib.root()))
 }
 
 /// Поле CSV: в кавычках, если в нём есть разделитель, кавычка или перевод строки.

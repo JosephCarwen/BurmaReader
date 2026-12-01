@@ -1,5 +1,5 @@
 /** Фоновые задания ядра (src-tauri/src/jobs.rs): ход работы в строке состояния, итог — сообщением. */
-import { api, events, type EditResult, type JobInfo, type RenameResult } from '../api';
+import { api, events, type EditResult, type ExportResult, type JobInfo, type RenameResult } from '../api';
 import { errorText } from '../errors';
 import { t } from '../i18n';
 import { ui } from './ui.svelte';
@@ -37,6 +37,12 @@ export function summary(job: JobInfo): string {
     }
     case 'catalogRemove':
       return t.catalog.removed(job.result as number);
+    case 'export': {
+      const result = job.result as ExportResult;
+      return t.exportBooks.done(result.books, result.files, result.failed);
+    }
+    case 'exportCsv':
+      return t.exportBooks.csvDone(job.result as number);
     default:
       return t.jobs.done(title);
   }

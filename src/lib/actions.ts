@@ -1,13 +1,19 @@
 /** Команды панели инструментов и горячих клавиш. */
-import { ask } from '@tauri-apps/plugin-dialog';
+import { ask, save } from '@tauri-apps/plugin-dialog';
 import { api } from './api';
 import { errorText } from './errors';
 import { t } from './i18n';
 import { importer } from './state/importer.svelte';
 import { library } from './state/library.svelte';
-import { ui } from './state/ui.svelte';
+import { ui, type ExportRequest } from './state/ui.svelte';
 
 const hasSelection = () => library.selected.size > 0;
+
+/** Книги для сохранения на диск: выделенные, а если их нет — весь текущий список. */
+async function exportTargets(): Promise<ExportRequest> {
+  if (hasSelection()) return { ids: await library.selectedInListOrder(), scope: 'selected' };
+  return { ids: await library.listIds(), scope: 'list' };
+}
 
 export const actions = {
   add(): void {
@@ -80,6 +86,29 @@ export const actions = {
   /** Показать дубли: те же название и авторы (или только название). */
   findDuplicates(titleOnly = false): void {
     void library.search(titleOnly ? 'duplicate:title' : 'duplicate:true');
+  },
+  /** «Сохранить на диск»: окно с папкой и шаблоном имён файлов. */
+  async exportBooks(): Promise<void> {
+    if (ui.exportRequest || library.total === 0) return;
+    const request = await exportTargets();
+    if (request.ids.length > 0) ui.exportRequest = request;
+  },
+  /** Таблица CSV по выделенным книгам или по всему списку. */
+  async exportCsv(): Promise<void> {
+    if (library.total === 0) return;
+    const { ids } = await exportTargets();
+    if (ids.length === 0) return;
+    const path = await save({
+      title: t.exportBooks.csvTitle(ids.length),
+      defaultPath: t.exportBooks.csvName,
+      filters: [{ name: t.exportBooks.csvFilter, extensions: ['csv'] }],
+    });
+    if (!path) return;
+    try {
+      await api.exportCsv(ids, path);
+    } catch (err) {
+      ui.notify(errorText(err));
+    }
   },
   settings(): void {
     ui.settingsOpen = true;

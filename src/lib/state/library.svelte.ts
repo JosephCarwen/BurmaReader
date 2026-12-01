@@ -360,15 +360,20 @@ class LibraryState {
     else void this.selectOnly(index);
   }
 
+  /** id всех книг текущего списка по порядку. */
+  listIds(): Promise<number[]> {
+    return api.bookIds(wireSort(this.sort), this.appliedQuery, 0, this.total);
+  }
+
   async selectAll(): Promise<void> {
-    const ids = await api.bookIds(wireSort(this.sort), this.appliedQuery, 0, this.total);
+    const ids = await this.listIds();
     for (const id of ids) this.selected.add(id);
   }
 
   /** id выделенных книг в порядке текущего списка. */
   async selectedInListOrder(): Promise<number[]> {
     if (this.selected.size <= 1) return [...this.selected];
-    const ids = await api.bookIds(wireSort(this.sort), this.appliedQuery, 0, this.total);
+    const ids = await this.listIds();
     const ordered = ids.filter((id) => this.selected.has(id));
     // Выделенные книги, которых нет в текущем списке (скрыты поиском), — в конце.
     const listed = new Set(ordered);

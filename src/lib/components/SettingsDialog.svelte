@@ -9,6 +9,7 @@
   import { jobs } from '../state/jobs.svelte';
   import { library } from '../state/library.svelte';
   import { theme, type ThemeChoice } from '../state/theme.svelte';
+  import { checkTemplate } from '../template';
   import { ui } from '../state/ui.svelte';
 
   let dialog: HTMLDialogElement;
@@ -55,20 +56,9 @@
       .catch(() => {});
   });
 
-  /** Ошибка шаблона или null: части через «/», известные поля, обязателен {id}. */
-  function checkTemplate(value: string): string | null {
-    const segments = value.trim().replaceAll('\\', '/').split('/');
-    if (segments.some((s) => !s.trim())) return t.settings.templateEmptyPart;
-    const fields = [...value.matchAll(/\{([^}]*)\}/g)].map((m) => m[1].trim());
-    const unknown = fields.find((f) => !templateFields.includes(f));
-    if (unknown !== undefined) return t.settings.templateUnknown(unknown);
-    if (!fields.includes('id')) return t.settings.templateNeedsId;
-    return null;
-  }
-
   async function applyTemplate() {
     const value = template.trim();
-    templateError = checkTemplate(value);
+    templateError = checkTemplate(value, templateFields, true);
     if (templateError || value === savedTemplate) return;
     const confirmed = await ask(t.settings.templateConfirm, { title: t.settings.template, kind: 'warning' });
     if (!confirmed) return;
@@ -163,6 +153,23 @@
           }}
         >
           {t.settings.customColumnsButton}
+        </button>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>{t.check.title}</legend>
+      <div class="path-row custom-row">
+        <p class="muted note grow">{t.check.settingsHint}</p>
+        <button
+          type="button"
+          class="button"
+          onclick={() => {
+            ui.settingsOpen = false;
+            ui.checkOpen = true;
+          }}
+        >
+          {t.check.open}
         </button>
       </div>
     </fieldset>

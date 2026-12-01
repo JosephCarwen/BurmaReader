@@ -5,6 +5,9 @@
   import Combine from '@lucide/svelte/icons/combine';
   import CopySearch from '@lucide/svelte/icons/search';
   import FilePlus from '@lucide/svelte/icons/file-plus';
+  import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
+  import FolderDown from '@lucide/svelte/icons/folder-down';
+  import HardDriveDownload from '@lucide/svelte/icons/hard-drive-download';
   import FolderPlus from '@lucide/svelte/icons/folder-plus';
   import Settings from '@lucide/svelte/icons/settings';
   import SquarePen from '@lucide/svelte/icons/square-pen';
@@ -15,14 +18,18 @@
 
   const ICON = { size: 28, strokeWidth: 1.6 };
   const noSelection = $derived(library.selected.size === 0);
+  const empty = $derived(library.total === 0);
+  type Menu = 'add' | 'edit' | 'save';
   /** Открытое выпадающее меню кнопки. */
-  let menuOpen = $state<'add' | 'edit' | null>(null);
+  let menuOpen = $state<Menu | null>(null);
   let addGroup: HTMLDivElement;
   let editGroup: HTMLDivElement;
+  let saveGroup: HTMLDivElement;
 
   function closeOnOutside(e: MouseEvent) {
-    const group = menuOpen === 'add' ? addGroup : menuOpen === 'edit' ? editGroup : null;
-    if (group && !group.contains(e.target as Node)) menuOpen = null;
+    if (menuOpen === null) return;
+    const group = { add: addGroup, edit: editGroup, save: saveGroup }[menuOpen];
+    if (!group.contains(e.target as Node)) menuOpen = null;
   }
 
   function choose(action: () => void) {
@@ -30,7 +37,7 @@
     action();
   }
 
-  const toggle = (menu: 'add' | 'edit') => (menuOpen = menuOpen === menu ? null : menu);
+  const toggle = (menu: Menu) => (menuOpen = menuOpen === menu ? null : menu);
 </script>
 
 <svelte:window onmousedown={closeOnOutside} onkeydown={(e) => e.key === 'Escape' && (menuOpen = null)} />
@@ -100,6 +107,35 @@
     <BookOpen {...ICON} />
     <span>{t.toolbar.read}</span>
   </button>
+  <div class="split" bind:this={saveGroup}>
+    <button class="tool save" title={t.toolbar.saveHint} disabled={empty} onclick={() => void actions.exportBooks()}>
+      <HardDriveDownload {...ICON} />
+      <span>{t.toolbar.save}</span>
+    </button>
+    <button
+      class="menu-toggle"
+      title={t.toolbar.saveMenu}
+      aria-label={t.toolbar.saveMenu}
+      aria-haspopup="menu"
+      aria-expanded={menuOpen === 'save'}
+      disabled={empty}
+      onclick={() => toggle('save')}
+    >
+      <ChevronDown size={14} />
+    </button>
+    {#if menuOpen === 'save'}
+      <div class="menu" role="menu">
+        <button role="menuitem" onclick={() => choose(() => void actions.exportBooks())}>
+          <FolderDown size={16} />
+          {t.toolbar.saveFiles}
+        </button>
+        <button role="menuitem" onclick={() => choose(() => void actions.exportCsv())}>
+          <FileSpreadsheet size={16} />
+          {t.toolbar.saveCsv}
+        </button>
+      </div>
+    {/if}
+  </div>
   <button class="tool remove" title={t.toolbar.removeHint} disabled={noSelection} onclick={actions.remove}>
     <Trash {...ICON} />
     <span>{t.toolbar.remove}</span>
@@ -147,9 +183,13 @@
     color: var(--text-muted);
   }
 
-  .menu-toggle:hover,
-  .split:hover .tool,
-  .split:hover .menu-toggle {
+  .menu-toggle:disabled {
+    opacity: 0.45;
+  }
+
+  .menu-toggle:hover:not(:disabled),
+  .split:hover .tool:not(:disabled),
+  .split:hover .menu-toggle:not(:disabled) {
     background: var(--hover);
     border-color: var(--border);
   }
@@ -228,6 +268,9 @@
   }
   .read {
     color: var(--icon-read);
+  }
+  .save {
+    color: var(--icon-settings);
   }
   .remove {
     color: var(--icon-remove);

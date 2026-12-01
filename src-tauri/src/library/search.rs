@@ -74,6 +74,8 @@ pub enum Term {
     Duplicate {
         title_only: bool,
     },
+    /// Книги по номерам (по возрастанию, без повторов).
+    Ids(Vec<i64>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +99,7 @@ enum Field {
     Saved,
     Custom,
     Duplicate,
+    Id,
 }
 
 fn field(name: &str) -> Option<Field> {
@@ -116,6 +119,7 @@ fn field(name: &str) -> Option<Field> {
         }
         "language" | "lang" | "язык" => Field::Language,
         "isbn" => Field::Isbn,
+        "id" => Field::Id,
         "search" | "поиск" => Field::Saved,
         "duplicate" | "duplicates" | "дубли" | "дубль" | "дубликат" | "дубликаты" => {
             Field::Duplicate
@@ -360,6 +364,19 @@ fn make_term(f: Field, name: &str, raw: &str) -> Option<Term> {
         Field::Series => Term::Series(name_match()),
         Field::Tag => Term::Tag(name_match()),
         Field::Format => Term::Format(format_code(value)),
+        Field::Id => {
+            let mut ids: Vec<i64> = value
+                .split([',', ';', '|'])
+                .filter_map(|s| s.trim().parse().ok())
+                .filter(|&n: &i64| n > 0)
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            if ids.is_empty() {
+                return None;
+            }
+            Term::Ids(ids)
+        }
         Field::Rating => {
             let (cmp, n) = rating(if exact { raw.trim() } else { value })?;
             Term::Rating(cmp, n)
@@ -712,6 +729,8 @@ fn condition(term: &Term, negated: bool, params: &mut Vec<Value>) -> String {
                    (SELECT {key} FROM books GROUP BY {key} HAVING count(*) > 1)"
             ))
         }
+        // Числа уже разобраны: в запрос вставляются как есть.
+        Term::Ids(ids) => books(&ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")),
         Term::Isbn(digits) => {
             params.push(Value::Text(like_pattern(digits)));
             books("SELECT ib.id FROM books ib WHERE coalesce(ib.isbn, '') LIKE ? ESCAPE '\\'")
@@ -814,6 +833,18 @@ mod tests {
         // Скобка обрывает значение без кавычек; слова-связки в кавычках — обычный текст.
         assert_eq!(parse("(tag:a)"), Some(a()));
         assert_eq!(parse(r#""or""#), Some(text("or")));
+    }
+
+    #[test]
+    fn ids() {
+        assert_eq!(
+            parse("id:12,3;12|7"),
+            Some(term(false, Term::Ids(vec![3, 7, 12])))
+        );
+        assert_eq!(parse("-id:5"), Some(term(true, Term::Ids(vec![5]))));
+        assert_eq!(parse("id:abc"), None);
+        let f = filter("id:2,1");
+        assert_eq!(f.conditions, vec!["+b.id IN (1,2)".to_string()]);
     }
 
     #[test]

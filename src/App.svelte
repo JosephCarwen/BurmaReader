@@ -6,6 +6,8 @@
   import FolderOpen from '@lucide/svelte/icons/folder-open';
   import DetailsPanel from './lib/components/DetailsPanel.svelte';
   import DropOverlay from './lib/components/DropOverlay.svelte';
+  import ExportDialog from './lib/components/ExportDialog.svelte';
+  import LibraryCheckDialog from './lib/components/LibraryCheckDialog.svelte';
   import ImportReport from './lib/components/ImportReport.svelte';
   import NamedSearchDialog from './lib/components/NamedSearchDialog.svelte';
   import FilterTree from './lib/components/FilterTree.svelte';
@@ -83,6 +85,14 @@
 {/if}
 {#if ui.customColumnsOpen}
   <CustomColumnsDialog />
+{/if}
+{#if ui.exportRequest}
+  {#key ui.exportRequest}
+    <ExportDialog request={ui.exportRequest} />
+  {/key}
+{/if}
+{#if ui.checkOpen}
+  <LibraryCheckDialog />
 {/if}
 {#if ui.searchDialog}
   {#key ui.searchDialog}

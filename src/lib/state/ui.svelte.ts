@@ -13,6 +13,12 @@ export interface SearchDialogRequest {
   previous: string | null;
 }
 
+/** Окно «Сохранить на диск»: выделенные книги или весь текущий список. */
+export interface ExportRequest {
+  ids: number[];
+  scope: 'selected' | 'list';
+}
+
 class UiState {
   settingsOpen = $state(false);
   editor = $state<EditorRequest | null>(null);
@@ -21,6 +27,9 @@ class UiState {
   catalog = $state<{ category: CatalogKey; item: string | null } | null>(null);
   /** Окно «Свои столбцы». */
   customColumnsOpen = $state(false);
+  exportRequest = $state<ExportRequest | null>(null);
+  /** Окно «Проверка библиотеки». */
+  checkOpen = $state(false);
   toast = $state<string | null>(null);
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
 
