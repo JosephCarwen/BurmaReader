@@ -387,6 +387,8 @@ pub struct BookDetails {
     pub path: String,
     /// Свои столбцы: имя для поиска → значение (у тегов — список).
     pub custom: HashMap<String, serde_json::Value>,
+    /// Чтение книги (None — не читали).
+    pub reading: Option<super::reading::BookReading>,
 }
 
 pub fn book_details(conn: &Connection, id: i64) -> Result<BookDetails> {
@@ -418,6 +420,7 @@ pub fn book_details(conn: &Connection, id: i64) -> Result<BookDetails> {
                     cover: r.get(11)?,
                     path: r.get(12)?,
                     custom: HashMap::new(),
+                    reading: None,
                 })
             },
         )
@@ -446,6 +449,7 @@ pub fn book_details(conn: &Connection, id: i64) -> Result<BookDetails> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     details.custom = custom::book_values(conn, id)?;
+    details.reading = super::reading::book_reading(conn, id)?;
     Ok(details)
 }
 

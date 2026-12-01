@@ -9,7 +9,7 @@ use burmareader_lib::formats::Format;
 use burmareader_lib::import::{self, Observer, Progress};
 use burmareader_lib::library::Library;
 use burmareader_lib::library::queries::{self, Sort};
-use burmareader_lib::library::reading::{self, NewBookmark};
+use burmareader_lib::library::reading::{self, NewBookmark, SessionData};
 use burmareader_lib::reader::load_reader_book;
 use tauri::http::{Method, StatusCode, header};
 
@@ -363,4 +363,194 @@ fn serves_epub_pieces_and_fb2_sections() {
         get(format!("/{lib_id}/{fb2}/FB2/~b/nope"), None).status(),
         StatusCode::NOT_FOUND
     );
+}
+
+fn session(
+    id: Option<i64>,
+    start_ms: i64,
+    minutes: i64,
+    percents: (f64, f64),
+    bytes: i64,
+    chars: i64,
+    pages: i64,
+) -> SessionData {
+    SessionData {
+        id,
+        started_at: start_ms,
+        ended_at: start_ms + minutes * 60_000 + 30_000,
+        active_ms: minutes * 60_000,
+        start_percent: percents.0,
+        end_percent: percents.1,
+        bytes,
+        chars,
+        pages,
+        book_bytes: 100_000,
+    }
+}
+
+#[test]
+fn records_sessions_speed_and_statistics() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let lib = library(root.path(), cache.path());
+    let epub = book_with(&lib, "EPUB");
+    let pdf = book_with(&lib, "PDF");
+    let fb2 = book_with(&lib, "FB2, FBZ");
+    let conn = lib.connect().unwrap();
+    // Полдень по UTC: сессии в одно и то же время суток попадают в соседние местные дни.
+    let day = 86_400_000_i64;
+    let now = 1_764_590_400_000 + 12 * 3_600_000;
+    let now_s = now / 1000;
+    let save =
+        |book: i64, format: Format, s: &SessionData| reading::save_session(&conn, book, format, s);
+
+    let first = save(
+        epub,
+        Format::Epub,
+        &session(None, now - 2 * day, 20, (0.0, 0.2), 20_000, 9_000, 12),
+    )
+    .unwrap();
+    // Продолжение той же сессии — та же запись.
+    let again = save(
+        epub,
+        Format::Epub,
+        &session(
+            Some(first),
+            now - 2 * day,
+            30,
+            (0.0, 0.3),
+            30_000,
+            13_500,
+            18,
+        ),
+    )
+    .unwrap();
+    assert_eq!(first, again);
+    save(
+        epub,
+        Format::Epub,
+        &session(None, now - day, 30, (0.3, 0.99), 50_000, 22_000, 30),
+    )
+    .unwrap();
+    save(
+        pdf,
+        Format::Pdf,
+        &session(None, now, 10, (0.0, 0.1), 5_000, 0, 5),
+    )
+    .unwrap();
+    // Номер, которого нет (запись удалили), — новая сессия.
+    let fresh = save(
+        fb2,
+        Format::Fb2,
+        &session(Some(9_999), now - 10 * day, 5, (0.0, 0.05), 3_000, 1_500, 2),
+    )
+    .unwrap();
+    assert_ne!(fresh, 9_999);
+    assert_eq!(
+        save(
+            424_242,
+            Format::Epub,
+            &session(None, now, 1, (0.0, 0.1), 0, 0, 0)
+        )
+        .unwrap_err()
+        .code(),
+        "not_found"
+    );
+    let mut backwards = session(None, now, 1, (0.0, 0.1), 0, 0, 0);
+    backwards.ended_at = backwards.started_at - 1;
+    assert!(save(epub, Format::Epub, &backwards).is_err());
+
+    // Скорость: эта книга и книги того же вида (текст или PDF).
+    let speed = lib
+        .read(|c| reading::speed(c, epub, Format::Epub, now_s))
+        .unwrap();
+    assert_eq!(
+        (
+            speed.book_bytes,
+            speed.book_chars,
+            speed.book_pages,
+            speed.book_ms
+        ),
+        (80_000, 35_500, 48, 60 * 60_000)
+    );
+    assert_eq!((speed.all_chars, speed.all_ms), (37_000, 65 * 60_000));
+    let speed = lib
+        .read(|c| reading::speed(c, pdf, Format::Pdf, now_s))
+        .unwrap();
+    assert_eq!(
+        (speed.book_pages, speed.all_pages, speed.all_ms),
+        (5, 5, 10 * 60_000)
+    );
+
+    // Чтение книги для панели подробностей.
+    assert_eq!(lib.read(|c| reading::book_reading(c, epub)).unwrap(), None);
+    reading::save_progress(&conn, epub, Format::Epub, "epubcfi(/6/4!/4)", 0.99, now_s).unwrap();
+    let r = lib
+        .read(|c| reading::book_reading(c, epub))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (r.sessions, r.ms, r.format.as_str(), r.bytes, r.book_bytes),
+        (2, 60 * 60_000, "EPUB", 80_000, 100_000)
+    );
+    assert!(r.finished);
+    assert_eq!(r.first_read, Some((now - 2 * day) / 1000));
+
+    // Статистика за всё время.
+    let st = lib.read(|c| reading::stats(c, 0, now_s)).unwrap();
+    assert_eq!((st.sessions, st.books, st.finished), (4, 3, 1));
+    assert_eq!(
+        (st.text_chars, st.text_ms, st.pdf_pages, st.pdf_ms),
+        (37_000, 65 * 60_000, 5, 10 * 60_000)
+    );
+    // Сегодня, вчера и позавчера — серия 3 дня.
+    assert_eq!((st.streak, st.best_streak), (3, 3));
+    let local_day = |ms: i64| -> String {
+        conn.query_row(
+            "SELECT date(?1, 'unixepoch', 'localtime')",
+            [ms / 1000],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let days: Vec<(String, i64)> = st.days.iter().map(|d| (d.day.clone(), d.ms)).collect();
+    assert_eq!(
+        days,
+        vec![
+            (local_day(now - 10 * day), 5 * 60_000),
+            (local_day(now - 2 * day), 30 * 60_000),
+            (local_day(now - day), 30 * 60_000),
+            (local_day(now), 10 * 60_000),
+        ]
+    );
+    assert_eq!(
+        st.top.iter().map(|b| b.id).collect::<Vec<_>>(),
+        vec![epub, pdf, fb2]
+    );
+    assert!(st.top[0].finished && !st.top[0].authors.is_empty());
+    assert_eq!(st.top[0].percent, Some(0.99));
+
+    // За последние полтора дня: вчерашняя и сегодняшняя сессии.
+    let st = lib
+        .read(|c| reading::stats(c, now_s - 36 * 3600, now_s))
+        .unwrap();
+    assert_eq!((st.sessions, st.books, st.finished), (2, 2, 1));
+    // Через два дня без чтения серия обрывается, лучшая остаётся.
+    let later = lib
+        .read(|c| reading::stats(c, 0, now_s + 3 * 86_400))
+        .unwrap();
+    assert_eq!((later.streak, later.best_streak), (0, 3));
+
+    // Время чтения не больше времени сессии.
+    let mut long = session(None, now - 20 * day, 1, (0.0, 0.0), 0, 0, 0);
+    long.active_ms = 10 * 3_600_000;
+    let id = save(fb2, Format::Fb2, &long).unwrap();
+    let active: i64 = conn
+        .query_row(
+            "SELECT active_ms FROM reading_sessions WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(active, 91_000);
 }

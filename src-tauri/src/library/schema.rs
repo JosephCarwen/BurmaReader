@@ -16,6 +16,7 @@ const MIGRATIONS: &[Migration] = &[
     migration_5,
     migration_6,
     migration_7,
+    migration_8,
 ];
 
 fn migration_1(tx: &Transaction<'_>) -> Result<()> {
@@ -50,6 +51,11 @@ fn migration_6(tx: &Transaction<'_>) -> Result<()> {
 
 fn migration_7(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(MIGRATION_7)?;
+    Ok(())
+}
+
+fn migration_8(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(MIGRATION_8)?;
     Ok(())
 }
 
@@ -302,6 +308,29 @@ CREATE TABLE dirty_books (
     stamp INTEGER NOT NULL DEFAULT 1
 );
 INSERT INTO dirty_books (book_id) SELECT id FROM books;
+";
+
+/// Этап 6: сессии чтения (library/reading.rs) — время чтения без пауз и пройденный объём: скорость,
+/// оставшееся время и статистика. Время — секунды Unix; bytes — пройдено листанием вперёд в единицах
+/// размера разделов книги (как у foliate-js; у PDF 1000 на страницу), chars — знаков на пролистанных
+/// страницах, book_bytes — размер книги в тех же единицах.
+const MIGRATION_8: &str = r"
+CREATE TABLE reading_sessions (
+    id INTEGER PRIMARY KEY,
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    format TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER NOT NULL,
+    active_ms INTEGER NOT NULL,
+    start_percent REAL NOT NULL,
+    end_percent REAL NOT NULL,
+    bytes INTEGER NOT NULL DEFAULT 0,
+    chars INTEGER NOT NULL DEFAULT 0,
+    pages INTEGER NOT NULL DEFAULT 0,
+    book_bytes INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX reading_sessions_book ON reading_sessions(book_id, format, started_at);
+CREATE INDEX reading_sessions_started ON reading_sessions(started_at);
 ";
 
 /// Приводит схему к последней версии.

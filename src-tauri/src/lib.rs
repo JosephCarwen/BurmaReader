@@ -82,6 +82,8 @@ pub fn run() {
             reader::set_reader_look,
             reader::reader_book,
             reader::save_reading_progress,
+            reader::save_reading_session,
+            commands::reading_stats,
             reader::add_bookmark,
             reader::remove_bookmark,
         ])

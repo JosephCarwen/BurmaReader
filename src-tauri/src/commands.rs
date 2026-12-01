@@ -754,3 +754,14 @@ pub fn export_csv(
         })
     })
 }
+
+/// Статистика чтения с `from` (секунды Unix; None — за всё время).
+#[tauri::command]
+pub async fn reading_stats(
+    state: State<'_, AppState>,
+    from: Option<i64>,
+) -> Result<crate::library::reading::ReadingStats> {
+    state
+        .library()?
+        .read(|c| crate::library::reading::stats(c, from.unwrap_or(0), now()))
+}

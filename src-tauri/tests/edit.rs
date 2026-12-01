@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use burmareader_lib::error::Error;
+use burmareader_lib::formats::Format as BookFormat;
 use burmareader_lib::import::{self, Observer, Progress};
 use burmareader_lib::library::catalog::{self, Category};
 use burmareader_lib::library::check::{self, Fix};
@@ -17,6 +18,7 @@ use burmareader_lib::library::merge;
 use burmareader_lib::library::opf;
 use burmareader_lib::library::paths::FolderTemplate;
 use burmareader_lib::library::queries::{self, BookDetails, Sort, SortColumn};
+use burmareader_lib::library::reading::{self, SessionData};
 use burmareader_lib::library::replace::{self, ReplaceField, ReplaceSpec};
 use burmareader_lib::library::{Library, now};
 
@@ -1198,4 +1200,35 @@ fn optimizes_fulltext_index_when_marked() {
     assert_eq!(f.ids("tag:\"=сжатие индекса\"").len(), ids.len());
     assert_eq!(f.ids("сжатие").len(), ids.len());
     assert_eq!(f.ids("капитанская").len(), 1);
+}
+
+#[test]
+fn merge_keeps_reading_sessions() {
+    let f = library();
+    let ids = f.ids("");
+    let (a, b) = (ids[0], ids[1]);
+    let conn = f.lib.connect().unwrap();
+    let s = SessionData {
+        id: None,
+        started_at: 1_764_590_400_000,
+        ended_at: 1_764_590_700_000,
+        active_ms: 240_000,
+        start_percent: 0.0,
+        end_percent: 0.1,
+        bytes: 5_000,
+        chars: 2_000,
+        pages: 3,
+        book_bytes: 50_000,
+    };
+    reading::save_session(&conn, a, BookFormat::Epub, &s).unwrap();
+    reading::save_session(&conn, b, BookFormat::Fb2, &s).unwrap();
+    merge::merge_books(&mut f.lib.connect().unwrap(), &f.lib, a, &[b], now(), 0).unwrap();
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM reading_sessions WHERE book_id = ?1",
+            [a],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 2);
 }

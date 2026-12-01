@@ -122,6 +122,11 @@ pub fn merge_books(
             })
             .optional()?;
         if let Some(path) = path {
+            // Сессии чтения — к оставшейся книге: статистика чтения не пропадает.
+            tx.execute(
+                "UPDATE reading_sessions SET book_id = ?1 WHERE book_id = ?2",
+                [target, other],
+            )?;
             derived::forget(&tx, other)?;
             tx.execute("DELETE FROM books WHERE id = ?1", [other])?;
             merged.removed.push(lib.book_dir(&path));

@@ -11,8 +11,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::window::Color;
 use tauri::{
-    AppHandle, Manager, Runtime, State, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    Window, WindowEvent,
+    AppHandle, Emitter, Manager, Runtime, State, Theme, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, Window, WindowEvent,
 };
 
 use crate::book_files::{self, ArchiveEntry, SplitEntry};
@@ -20,7 +20,7 @@ use crate::config::WindowSize;
 use crate::error::{Error, Result};
 use crate::formats::Format;
 use crate::formats::fb2_html::Manifest;
-use crate::library::reading::{self, Bookmark, NewBookmark, Progress};
+use crate::library::reading::{self, Bookmark, NewBookmark, Progress, ReadingSpeed, SessionData};
 use crate::library::{Library, now};
 use crate::state::AppState;
 
@@ -185,16 +185,19 @@ pub struct ReaderBook {
     pub fb2: Option<Manifest>,
     pub progress: Option<Progress>,
     pub bookmarks: Vec<Bookmark>,
+    /// Скорость чтения (для оставшегося времени до конца главы и книги).
+    pub speed: ReadingSpeed,
 }
 
 /// Данные книги для читалки (без файлов: их окно берёт по протоколу book://).
 pub fn load_reader_book(lib: &Library, id: i64, format: Format) -> Result<ReaderBook> {
-    let ((title, authors), file, progress, bookmarks) = lib.read(|c| {
+    let ((title, authors), file, progress, bookmarks, speed) = lib.read(|c| {
         Ok((
             reading::title(c, id)?,
             reading::format_file(c, id, format)?,
             reading::progress(c, id, format)?,
             reading::bookmarks(c, id, format)?,
+            reading::speed(c, id, format, now())?,
         ))
     })?;
     let file = file.ok_or(Error::NotFound)?;
@@ -227,6 +230,7 @@ pub fn load_reader_book(lib: &Library, id: i64, format: Format) -> Result<Reader
         fb2,
         progress,
         bookmarks,
+        speed,
     })
 }
 
@@ -255,6 +259,27 @@ pub async fn save_reading_progress(
     let format = parse_format(&format)?;
     blocking(move || reading::save_progress(&lib.connect()?, id, format, &position, percent, now()))
         .await
+}
+
+/// Событие главному окну: чтение книги изменилось (панель подробностей перечитывает его).
+pub const EVENT_READING_CHANGED: &str = "reading-changed";
+
+/// Сохраняет сессию чтения (новую или продолжение); возвращает её номер.
+#[tauri::command]
+pub async fn save_reading_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    library: String,
+    id: i64,
+    format: String,
+    session: SessionData,
+) -> Result<i64> {
+    let lib = library_for(&state, &library)?;
+    let format = parse_format(&format)?;
+    let saved =
+        blocking(move || reading::save_session(&lib.connect()?, id, format, &session)).await?;
+    let _ = app.emit_to(MAIN_WINDOW, EVENT_READING_CHANGED, id);
+    Ok(saved)
 }
 
 #[tauri::command]
