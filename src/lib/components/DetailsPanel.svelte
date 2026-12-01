@@ -1,18 +1,30 @@
 <script lang="ts">
   import BookOpen from '@lucide/svelte/icons/book-open';
   import { actions } from '../actions';
-  import { api, type BookDetails } from '../api';
+  import { onMount } from 'svelte';
+  import { api, events, type BookDetails } from '../api';
   import { fmt, t } from '../i18n';
   import { customColumns, formatCustom } from '../state/custom.svelte';
   import { library } from '../state/library.svelte';
+  import { bookRemainingMs, speedText } from '../reading';
   import { exact } from '../text';
   import Cover from './Cover.svelte';
 
   let book = $state<BookDetails | null>(null);
+  /** Растёт, когда окно читалки сохраняет чтение текущей книги. */
+  let readingVersion = $state(0);
+
+  onMount(() => {
+    const unlisten = events.onReadingChanged((id) => {
+      if (id === library.currentId) readingVersion++;
+    });
+    return () => void unlisten.then((stop) => stop());
+  });
 
   $effect(() => {
     const id = library.currentId;
     void library.dataVersion;
+    void readingVersion;
     if (id === null) {
       book = null;
       return;
@@ -107,6 +119,27 @@
         {/if}
         <dt>{t.details.added}</dt>
         <dd>{fmt.unixDate(book.addedAt)}</dd>
+        {#if book.reading}
+          {@const r = book.reading}
+          {@const left = bookRemainingMs(r)}
+          {@const speed = speedText(r.chars, r.pages, r.formatMs, r.format === 'PDF')}
+          <dt>{t.details.reading}</dt>
+          <dd>
+            {#if r.sessions > 0}
+              {t.details.readingTime(fmt.duration(r.ms), r.sessions)}<br />
+            {/if}
+            {r.finished ? t.details.finished : t.details.readProgress(t.reader.percent(r.percent))}
+            {#if left !== null}· {t.details.remaining(fmt.duration(left))}{/if}
+          </dd>
+          {#if speed}
+            <dt>{t.details.speed}</dt>
+            <dd>{speed}</dd>
+          {/if}
+          {#if r.lastRead}
+            <dt>{t.details.lastRead}</dt>
+            <dd>{fmt.unixDate(r.lastRead)}</dd>
+          {/if}
+        {/if}
         {#each customColumns.list as column (column.id)}
           {@const value = book.custom[column.label]}
           {#if value !== undefined && value !== null && column.kind !== 'comments'}

@@ -65,6 +65,58 @@ export interface BookDetails {
   path: string;
   /** Свои столбцы: имя для поиска → значение (у тегов — список). */
   custom: Record<string, string | number | string[]>;
+  /** Чтение книги; null — не читали. */
+  reading: BookReading | null;
+}
+
+/** Чтение книги (library/reading.rs). bytes — единицы размера разделов книги, мс — без пауз. */
+export interface BookReading {
+  sessions: number;
+  ms: number;
+  firstRead: number | null;
+  lastRead: number | null;
+  /** Формат, который читали последним, и доля прочитанного в нём. */
+  format: string;
+  percent: number;
+  finished: boolean;
+  formatMs: number;
+  bytes: number;
+  chars: number;
+  pages: number;
+  bookBytes: number;
+}
+
+/** Чтение за день (ГГГГ-ММ-ДД, местное время). */
+export interface DayReading {
+  day: string;
+  ms: number;
+}
+
+export interface BookStat {
+  id: number;
+  title: string;
+  authors: string[];
+  ms: number;
+  sessions: number;
+  lastRead: number;
+  percent: number | null;
+  finished: boolean;
+}
+
+export interface ReadingStats {
+  ms: number;
+  sessions: number;
+  books: number;
+  textChars: number;
+  textMs: number;
+  pdfPages: number;
+  pdfMs: number;
+  finished: number;
+  streak: number;
+  bestStreak: number;
+  days: DayReading[];
+  top: BookStat[];
+  moreBooks: number;
 }
 
 export type BuiltinFilterKey = 'authors' | 'series' | 'tags' | 'publishers' | 'formats' | 'rating' | 'saved';
@@ -374,6 +426,8 @@ export const api = {
   exportBooks: (ids: number[], options: ExportOptions) => invoke<number>('export_books', { ids, options }),
   /** Таблица CSV — фоновое задание (итог — число книг). */
   exportCsv: (ids: number[], path: string) => invoke<number>('export_csv', { ids, path }),
+  /** Статистика чтения с from (секунды Unix; null — за всё время). */
+  readingStats: (from: number | null) => invoke<ReadingStats>('reading_stats', { from }),
   setCoverBytes: (id: number, bytes: Uint8Array) =>
     invoke<number>('set_cover_bytes', bytes, { headers: { 'book-id': String(id) } }),
   /** Выбирает виртуальную библиотеку (null — все книги). */
@@ -395,6 +449,9 @@ export const events = {
   onImportFinished: (cb: (f: ImportFinished) => void): Promise<UnlistenFn> =>
     listen<ImportFinished>('import-finished', (e) => cb(e.payload)),
   onJob: (cb: (job: JobInfo) => void): Promise<UnlistenFn> => listen<JobInfo>('job', (e) => cb(e.payload)),
+  /** Окно читалки сохранило сессию чтения книги. */
+  onReadingChanged: (cb: (bookId: number) => void): Promise<UnlistenFn> =>
+    listen<number>('reading-changed', (e) => cb(e.payload)),
 };
 
 const coverBase = navigator.userAgent.includes('Windows') ? 'http://cover.localhost' : 'cover://localhost';

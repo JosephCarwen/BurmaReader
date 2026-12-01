@@ -38,6 +38,8 @@ export const fmt = {
       .map((c) => t.formatLabels[c] ?? c)
       .join(', '),
   formatLabel: (code: string) => t.formatLabels[code] ?? code,
+  /** Время чтения из мс: «< 1 мин», «12 мин», «1 ч 5 мин», «12 ч». */
+  duration: (ms: number) => t.reader.duration(ms / 60_000),
   /** Код языка → название на языке интерфейса: «en» → «Английский». */
   language(code: string | null): string {
     if (!code) return '';

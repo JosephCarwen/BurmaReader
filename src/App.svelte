@@ -13,6 +13,7 @@
   import FilterTree from './lib/components/FilterTree.svelte';
   import SearchBar from './lib/components/SearchBar.svelte';
   import SettingsDialog from './lib/components/SettingsDialog.svelte';
+  import StatsDialog from './lib/components/StatsDialog.svelte';
   import Splitter from './lib/components/Splitter.svelte';
   import StatusBar from './lib/components/StatusBar.svelte';
   import Toast from './lib/components/Toast.svelte';
@@ -93,6 +94,9 @@
 {/if}
 {#if ui.checkOpen}
   <LibraryCheckDialog />
+{/if}
+{#if ui.statsOpen}
+  <StatsDialog />
 {/if}
 {#if ui.searchDialog}
   {#key ui.searchDialog}

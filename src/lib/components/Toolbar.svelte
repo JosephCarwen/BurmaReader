@@ -1,6 +1,7 @@
 <script lang="ts">
   import BookOpen from '@lucide/svelte/icons/book-open';
   import BookPlus from '@lucide/svelte/icons/book-plus';
+  import ChartColumn from '@lucide/svelte/icons/chart-column';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Combine from '@lucide/svelte/icons/combine';
   import CopySearch from '@lucide/svelte/icons/search';
@@ -19,16 +20,17 @@
   const ICON = { size: 28, strokeWidth: 1.6 };
   const noSelection = $derived(library.selected.size === 0);
   const empty = $derived(library.total === 0);
-  type Menu = 'add' | 'edit' | 'save';
+  type Menu = 'add' | 'edit' | 'read' | 'save';
   /** Открытое выпадающее меню кнопки. */
   let menuOpen = $state<Menu | null>(null);
   let addGroup: HTMLDivElement;
   let editGroup: HTMLDivElement;
+  let readGroup: HTMLDivElement;
   let saveGroup: HTMLDivElement;
 
   function closeOnOutside(e: MouseEvent) {
     if (menuOpen === null) return;
-    const group = { add: addGroup, edit: editGroup, save: saveGroup }[menuOpen];
+    const group = { add: addGroup, edit: editGroup, read: readGroup, save: saveGroup }[menuOpen];
     if (!group.contains(e.target as Node)) menuOpen = null;
   }
 
@@ -103,10 +105,30 @@
       </div>
     {/if}
   </div>
-  <button class="tool read" title={t.toolbar.readHint} disabled={noSelection} onclick={actions.read}>
-    <BookOpen {...ICON} />
-    <span>{t.toolbar.read}</span>
-  </button>
+  <div class="split" bind:this={readGroup}>
+    <button class="tool read" title={t.toolbar.readHint} disabled={noSelection} onclick={actions.read}>
+      <BookOpen {...ICON} />
+      <span>{t.toolbar.read}</span>
+    </button>
+    <button
+      class="menu-toggle"
+      title={t.toolbar.readMenu}
+      aria-label={t.toolbar.readMenu}
+      aria-haspopup="menu"
+      aria-expanded={menuOpen === 'read'}
+      onclick={() => toggle('read')}
+    >
+      <ChevronDown size={14} />
+    </button>
+    {#if menuOpen === 'read'}
+      <div class="menu" role="menu">
+        <button role="menuitem" onclick={() => choose(actions.stats)}>
+          <ChartColumn size={16} />
+          {t.stats.open}
+        </button>
+      </div>
+    {/if}
+  </div>
   <div class="split" bind:this={saveGroup}>
     <button class="tool save" title={t.toolbar.saveHint} disabled={empty} onclick={() => void actions.exportBooks()}>
       <HardDriveDownload {...ICON} />

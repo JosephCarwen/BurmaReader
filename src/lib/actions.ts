@@ -110,6 +110,10 @@ export const actions = {
       ui.notify(errorText(err));
     }
   },
+  /** Статистика чтения. */
+  stats(): void {
+    ui.statsOpen = true;
+  },
   settings(): void {
     ui.settingsOpen = true;
   },

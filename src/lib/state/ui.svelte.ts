@@ -30,6 +30,8 @@ class UiState {
   exportRequest = $state<ExportRequest | null>(null);
   /** Окно «Проверка библиотеки». */
   checkOpen = $state(false);
+  /** Окно «Статистика чтения». */
+  statsOpen = $state(false);
   toast = $state<string | null>(null);
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
 

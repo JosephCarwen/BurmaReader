@@ -10,6 +10,8 @@ const locale = 'ru';
 const num = (n: number) => formatNumber(locale, n);
 const books = (n: number) => pluralize(locale, n, { one: 'книга', few: 'книги', many: 'книг', other: 'книги' });
 /** «у 1 книги», «у 3 книг». */
+const sessionsWord = (n: number) =>
+  pluralize(locale, n, { one: 'сессия', few: 'сессии', many: 'сессий', other: 'сессии' });
 const booksGenitive = (n: number) => pluralize(locale, n, { one: 'книги', few: 'книг', many: 'книг', other: 'книги' });
 const percentFormat = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 });
 
@@ -38,6 +40,7 @@ export const ru = {
     saveMenu: 'Ещё: таблица CSV',
     saveFiles: 'Файлы книг в папку…',
     saveCsv: 'Таблица CSV…',
+    readMenu: 'Ещё: статистика чтения',
   },
 
   search: {
@@ -236,6 +239,13 @@ export const ru = {
     description: 'Описание',
     alsoSelected: (n: number) => `И ещё ${num(n)} ${books(n)} в выделении`,
     readFormat: (format: string, file: string) => `Читать в формате ${format}\n${file}`,
+    reading: 'Чтение',
+    readingTime: (time: string, sessions: number) => `${time}, ${num(sessions)} ${sessionsWord(sessions)}`,
+    readProgress: (percent: string) => `прочитано ${percent}`,
+    finished: 'дочитана',
+    remaining: (time: string) => `осталось ≈ ${time}`,
+    speed: 'Скорость',
+    lastRead: 'Последний раз',
   },
 
   status: {
@@ -431,6 +441,45 @@ export const ru = {
   formatLabels: {
     FBZ: 'FB2.ZIP',
   } as Record<string, string>,
+
+  stats: {
+    title: 'Статистика чтения',
+    open: 'Статистика чтения…',
+    close: 'Закрыть',
+    period: 'Период',
+    periods: { week: '7 дней', month: '30 дней', year: '12 месяцев', all: 'Всё время' } as Record<string, string>,
+    time: 'Время чтения',
+    perSession: (time: string) => `в среднем ${time} за сессию`,
+    sessions: 'Сессии',
+    books: 'Книги',
+    finished: (n: number) => `дочитано: ${num(n)}`,
+    speed: 'Скорость',
+    pdf: (speed: string) => `PDF: ${speed}`,
+    streak: 'Дней подряд',
+    best: (n: number) => `рекорд: ${num(n)}`,
+    charsPerMinute: (n: string) => `${n} зн/мин`,
+    charsUnit: 'знаков в минуту',
+    pagesUnit: 'страниц PDF в час',
+    pagesPerHour: (n: string) => `${n} стр/ч`,
+    chartByDay: 'Время чтения по дням',
+    chartByMonth: 'Время чтения по месяцам',
+    chartByYear: 'Время чтения по годам',
+    asTable: 'Таблицей',
+    asChart: 'Графиком',
+    when: 'Когда',
+    minutesTick: (minutes: number) => `${num(minutes)} мин`,
+    hoursTick: (hours: number) => `${num(hours)} ч`,
+    booksTitle: 'Книги периода',
+    book: 'Книга',
+    sessionsShort: 'Сессий',
+    progress: 'Прочитано',
+    lastRead: 'Последний раз',
+    done: '✓ дочитана',
+    showInList: 'Показать в списке',
+    more: (n: number) => `И ещё ${num(n)} ${books(n)}`,
+    empty: 'За этот период чтения нет.',
+    emptyAll: 'Статистика появится, когда вы почитаете книги: время и скорость чтения читалка считает сама.',
+  },
 
   exportBooks: {
     title: 'Сохранить на диск',
