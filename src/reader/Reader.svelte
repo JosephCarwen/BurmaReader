@@ -5,6 +5,8 @@
   import BookmarkPlus from '@lucide/svelte/icons/bookmark-plus';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import ChevronsDown from '@lucide/svelte/icons/chevrons-down';
+  import ChevronsRight from '@lucide/svelte/icons/chevrons-right';
   import Maximize from '@lucide/svelte/icons/maximize';
   import Minimize from '@lucide/svelte/icons/minimize';
   import PanelLeft from '@lucide/svelte/icons/panel-left';
@@ -16,6 +18,7 @@
   import BookmarkList from './BookmarkList.svelte';
   import HighlightList from './HighlightList.svelte';
   import HighlightPopup from './HighlightPopup.svelte';
+  import AutoScrollBar from './AutoScrollBar.svelte';
   import { attachDocument, closeOverlays, onKey, onMouseUp, onViewClick, onWheel, togglePanel, withKey } from './input';
   import { readerApi } from './api';
   import ReaderSettings from './ReaderSettings.svelte';
@@ -25,6 +28,9 @@
   import TocTree from './TocTree.svelte';
 
   const clockFormat = new Intl.DateTimeFormat(t.locale, { hour: '2-digit', minute: '2-digit' });
+  /** Автопрокрутка (режим прокрутки) или автолистание (страницы, PDF, комиксы). */
+  const autoSmooth = $derived(!reader.fixedLayout && settings.values.flow === 'scrolled');
+  const autoTitle = $derived(autoSmooth ? t.reader.autoScroll.scroll : t.reader.autoScroll.turn);
 
   let host: HTMLDivElement;
   let hostWidth = $state(0);
@@ -150,6 +156,20 @@
     <div class="title" title={title}>{title}</div>
     <div class="group">
       <button
+        class="icon-button"
+        title={withKey(autoTitle, 'autoScroll')}
+        aria-label={autoTitle}
+        aria-pressed={reader.auto.active}
+        disabled={!reader.location}
+        onclick={(e) => {
+          reader.auto.toggle();
+          // Фокус на кнопке держит видимой спрятанную панель (:focus-within).
+          e.currentTarget.blur();
+        }}
+      >
+        {#if autoSmooth}<ChevronsDown size={18} />{:else}<ChevronsRight size={18} />{/if}
+      </button>
+      <button
         class="icon-button search-toggle"
         title={withKey(t.reader.search.title, 'search')}
         aria-label={t.reader.search.title}
@@ -256,6 +276,7 @@
       </aside>
     {/if}
     <HighlightPopup />
+    <AutoScrollBar />
   </main>
 
   <footer class="bar bottom">

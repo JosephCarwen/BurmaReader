@@ -21,6 +21,7 @@ import { BookLoadError, openBook } from './book';
 import type { Book } from '../../vendor/foliate-js/types';
 import { colorValue, drawHighlight, highlightsMarkdown, rangeFraction, rangeRect, sectionLookup, type HighlightColor, type Rect } from './highlights';
 import { BookMap, unitsPerMinute } from './progress';
+import { AutoScroll } from './autoscroll.svelte';
 import { SearchState } from './search.svelte';
 import { SessionTracker, type Turn } from './session';
 import { preloadPdf } from './pdf';
@@ -141,6 +142,12 @@ class ReaderState {
   readonly search: SearchState = new SearchState(this);
   /** Растёт по Ctrl+F: строка поиска получает фокус (и когда вкладка поиска уже открыта). */
   searchFocus = $state(0);
+  /** Автопрокрутка и автолистание. */
+  readonly auto: AutoScroll = new AutoScroll(this);
+  /** Открыты панель, настройки или панель выделения: автопрокрутка ждёт. */
+  get busy(): boolean {
+    return this.panel !== null || this.settingsOpen || this.popup !== null;
+  }
 
   view: View | null = null;
   /** Вызывается для каждого загруженного документа книги (обработчики клавиш и мыши). */
@@ -296,7 +303,8 @@ class ReaderState {
     const start = map.pageStart(detail);
     const units = map.pageEnd(detail) - start;
     const chars = detail.range ? detail.range.toString().replace(/\s+/g, ' ').trim().length : 0;
-    if (chars > 0 && units > 0) this.pageRatio = chars / units;
+    // Страница меньше единицы размера — ошибка округления, а не страница (знаков на единицу было бы 10¹⁵).
+    if (chars > 0 && units >= 1) this.pageRatio = chars / units;
     let turn: Turn | null = null;
     const last = this.#page;
     if (last) {
@@ -381,6 +389,7 @@ class ReaderState {
     this.location = detail;
     // Текст под панелью уехал (листание, прокрутка, новый размер окна); заметку не теряем.
     if (this.popup && !this.popup.editing) this.popup = null;
+    this.auto.relocated();
     this.#track(detail);
     const position = detail.cfi ? this.#prefix + detail.cfi : null;
     if (position && position !== this.#saved) {
@@ -714,6 +723,8 @@ export const reader = new ReaderState();
   turn: (forward = true) => reader.turnPage(forward),
   view: () => reader.view,
   search: () => reader.search,
+  auto: () => reader.auto,
+  settings: () => settings,
   panel: () => reader.panel,
   flush: () => reader.flush(),
   session: () => reader.session.totals(),

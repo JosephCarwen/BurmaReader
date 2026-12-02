@@ -66,6 +66,10 @@ export interface ReaderSettings {
   /** Колесо мыши листает страницы (в режиме страниц и у PDF). */
   wheel: boolean;
   wheelInvert: boolean;
+  /** Автопрокрутка в режиме прокрутки, строк в минуту. */
+  autoScrollLines: number;
+  /** Автолистание (режим страниц, PDF, комиксы): секунд на страницу. */
+  autoTurnSeconds: number;
   /** Цвет и вид нового выделения: последние выбранные. */
   highlightColor: HighlightColor;
   highlightStyle: HighlightStyle;
@@ -96,6 +100,8 @@ export const DEFAULTS: ReaderSettings = {
   keys: DEFAULT_KEYS,
   wheel: true,
   wheelInvert: false,
+  autoScrollLines: 15,
+  autoTurnSeconds: 30,
   highlightColor: 'yellow',
   highlightStyle: 'highlight',
 };
@@ -108,6 +114,8 @@ export const LIMITS = {
   marginY: { min: 8, max: 120, step: 4 },
   maxWidth: { min: 400, max: 1600, step: 20 },
   brightness: { min: 30, max: 100, step: 5 },
+  autoScrollLines: { min: 2, max: 120, step: 1 },
+  autoTurnSeconds: { min: 3, max: 300, step: 1 },
 } as const;
 
 /** Отступы абзацев и расстояния между абзацами на выбор, em. */
@@ -211,6 +219,8 @@ function load(): ReaderSettings {
     keys: loadKeys(saved.keys),
     wheel: bool(saved.wheel, DEFAULTS.wheel),
     wheelInvert: bool(saved.wheelInvert, DEFAULTS.wheelInvert),
+    autoScrollLines: Math.round(clamp(saved.autoScrollLines, LIMITS.autoScrollLines, DEFAULTS.autoScrollLines)),
+    autoTurnSeconds: Math.round(clamp(saved.autoTurnSeconds, LIMITS.autoTurnSeconds, DEFAULTS.autoTurnSeconds)),
     highlightColor: pick(saved.highlightColor, HIGHLIGHT_COLORS, DEFAULTS.highlightColor),
     highlightStyle: pick(saved.highlightStyle, HIGHLIGHT_STYLES, DEFAULTS.highlightStyle),
   };

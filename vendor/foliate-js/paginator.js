@@ -454,6 +454,9 @@ export class Paginator extends HTMLElement {
     #index = -1
     #anchor = 0 // anchor view to a fraction (0-1), Range, or Element
     #justAnchored = false
+    // BurmaReader: автопрокрутка (autoScroll) — дробное место и время последнего relocate.
+    #autoScrollPos = null
+    #autoScrollRelocated = 0
     #locked = false // while true, prevent any further navigation
     #styles
     #styleMap = new WeakMap()
@@ -804,6 +807,32 @@ export class Paginator extends HTMLElement {
     get pages() {
         return Math.round(this.viewSize / this.size)
     }
+    // BurmaReader: автопрокрутка в режиме прокрутки (горизонтальный текст).
+    get canAutoScroll() {
+        return this.scrolled && !this.#vertical
+    }
+    // BurmaReader: сдвигает текст на dy px (может быть дробным) без анимации; false — раздел
+    // кончился (дальше — next()). relocate — раз в секунду: при непрерывной прокрутке события
+    // scroll идут чаще 250 мс, и relocate после паузы (см. обработчик scroll) не бывает вовсе.
+    autoScroll(dy) {
+        if (!this.#view || !this.canAutoScroll) return false
+        const element = this.#container
+        const { scrollProp } = this
+        const max = this.viewSize - this.size
+        const current = element[scrollProp]
+        // Прокрутили колесом или клавишами — дальше от нового места.
+        if (this.#autoScrollPos === null || Math.abs(this.#autoScrollPos - current) > 2)
+            this.#autoScrollPos = current
+        if (this.#autoScrollPos >= max - 1) return false
+        this.#autoScrollPos = Math.min(max, this.#autoScrollPos + dy)
+        element[scrollProp] = this.#autoScrollPos
+        const now = performance.now()
+        if (now - this.#autoScrollRelocated >= 1000) {
+            this.#autoScrollRelocated = now
+            this.#afterScroll('scroll')
+        }
+        return true
+    }
     scrollBy(dx, dy) {
         const delta = this.#vertical ? dy : dx
         const element = this.#container
@@ -973,7 +1002,12 @@ export class Paginator extends HTMLElement {
 
         const index = this.#index
         const detail = { reason, range, index }
-        if (this.scrolled) detail.fraction = this.start / this.viewSize
+        if (this.scrolled) {
+            detail.fraction = this.start / this.viewSize
+            // BurmaReader: видимая доля раздела — как size у страниц. Без неё у страницы в режиме
+            // прокрутки не было размера (конец = начало), и знаки на страницу делились почти на ноль.
+            detail.size = Math.max(0, Math.min(this.size / this.viewSize, 1 - detail.fraction))
+        }
         else if (this.pages > 0) {
             const { page, pages } = this
             this.#header.style.visibility = page > 1 ? 'visible' : 'hidden'
@@ -1074,14 +1108,17 @@ export class Paginator extends HTMLElement {
     async #turnPage(dir, distance) {
         if (this.#locked) return
         this.#locked = true
-        const prev = dir === -1
-        const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
-        if (shouldGo) await this.#goTo({
-            index: this.#adjacentIndex(dir),
-            anchor: prev ? () => 1 : () => 0,
-        })
-        if (shouldGo || !this.hasAttribute('animated')) await wait(100)
-        this.#locked = false
+        try {
+            const prev = dir === -1
+            const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
+            // BurmaReader: в режиме прокрутки у первого и последнего раздела соседнего нет —
+            // #goTo падал на sections[undefined], #locked оставался true, и листание вставало.
+            const index = shouldGo ? this.#adjacentIndex(dir) : undefined
+            if (index != null) await this.#goTo({ index, anchor: prev ? () => 1 : () => 0 })
+            if (shouldGo || !this.hasAttribute('animated')) await wait(100)
+        } finally {
+            this.#locked = false
+        }
     }
     prev(distance) {
         return this.#turnPage(-1, distance)

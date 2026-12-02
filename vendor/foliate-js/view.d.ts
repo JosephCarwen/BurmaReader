@@ -33,6 +33,13 @@ export interface Renderer extends HTMLElement {
   goTo(target: Resolved | Promise<Resolved>): Promise<void>;
   next(distance?: number): Promise<void>;
   prev(distance?: number): Promise<void>;
+  /** BurmaReader, только у foliate-paginator: можно плавно прокручивать (режим прокрутки, горизонтальный текст). */
+  readonly canAutoScroll?: boolean;
+  /** BurmaReader, только у foliate-paginator: сдвинуть текст на dy px; false — раздел кончился. */
+  autoScroll?(dy: number): boolean;
+  /** Только у foliate-paginator: видимая высота (в режиме страниц — ширина) и высота раздела, px. */
+  readonly size?: number;
+  readonly viewSize?: number;
   /** Только у foliate-paginator: соседний раздел книги. */
   nextSection?(): Promise<void>;
   prevSection?(): Promise<void>;

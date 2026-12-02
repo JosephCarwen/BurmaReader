@@ -112,6 +112,15 @@ export function runAction(action: ZoneAction, combo?: string): boolean {
       if (reader.search.hits.length) reader.search.step(action === 'searchNext' ? 1 : -1);
       else reader.openSearch();
       return true;
+    case 'autoScroll':
+      reader.auto.toggle();
+      return true;
+    case 'autoScrollFaster':
+    case 'autoScrollSlower':
+      // Без автопрокрутки клавиши свободны.
+      if (!reader.auto.active) return false;
+      reader.auto.change(action === 'autoScrollFaster' ? 1 : -1);
+      return true;
     case 'bookmark':
       void reader.toggleBookmark();
       return true;
@@ -168,6 +177,7 @@ export function onKey(e: KeyboardEvent): void {
     if (reader.popup) reader.closePopup(true);
     else if (reader.settingsOpen) reader.settingsOpen = false;
     else if (reader.panel) reader.panel = null;
+    else if (reader.auto.active) reader.auto.stop();
     else if (reader.barsShown) reader.barsShown = false;
     else if (reader.fullscreen) void reader.toggleFullscreen();
     else return;
@@ -214,8 +224,12 @@ export function closeOverlays(target: Element | null, onPage: boolean): void {
   swallowClick = closed && onPage;
 }
 
-/** Щелчок по странице: действие зоны 3×3 (x, y — в координатах окна). */
+/** Щелчок по странице: действие зоны 3×3 (x, y — в координатах окна); при автопрокрутке — пауза или продолжение. */
 function clickZone(x: number, y: number): void {
+  if (reader.auto.active) {
+    reader.auto.togglePause();
+    return;
+  }
   const rect = reader.view?.getBoundingClientRect();
   if (!rect || rect.width === 0 || rect.height === 0) return;
   const column = Math.min(2, Math.max(0, Math.floor(((x - rect.left) / rect.width) * 3)));
