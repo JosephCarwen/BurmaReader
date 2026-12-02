@@ -19,6 +19,8 @@ export interface Location {
   pageItem?: TocItem | null;
   cfi: string;
   range: Range | null;
+  /** BurmaReader: причина — 'page' (листание), 'scroll', 'navigation', 'selection', 'anchor' (перевёрстка), 'snap'. */
+  reason?: string | null;
 }
 
 /** Отрисовщик: foliate-paginator (текст) или foliate-fxl (фиксированная вёрстка). */

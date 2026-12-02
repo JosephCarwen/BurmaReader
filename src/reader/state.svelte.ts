@@ -23,6 +23,7 @@ import { colorValue, drawHighlight, highlightsMarkdown, rangeFraction, rangeRect
 import { BookMap, unitsPerMinute } from './progress';
 import { AutoScroll } from './autoscroll.svelte';
 import { SearchState } from './search.svelte';
+import { ReadAloud } from './speech.svelte';
 import { SessionTracker, type Turn } from './session';
 import { preloadPdf } from './pdf';
 import { bookStyles, settings, styleKey, type ReaderSettings, type SettingsTab, type ThemeColors } from './settings.svelte';
@@ -144,6 +145,8 @@ class ReaderState {
   searchFocus = $state(0);
   /** Автопрокрутка и автолистание. */
   readonly auto: AutoScroll = new AutoScroll(this);
+  /** Чтение вслух. */
+  readonly speech: ReadAloud = new ReadAloud(this);
   /** Открыты панель, настройки или панель выделения: автопрокрутка ждёт. */
   get busy(): boolean {
     return this.panel !== null || this.settingsOpen || this.popup !== null;
@@ -211,6 +214,7 @@ class ReaderState {
         this.onDocument?.(e.detail.doc);
         this.#refine(e.detail.doc, e.detail.index);
         this.search.attach(e.detail.doc, e.detail.index);
+        this.speech.attach(e.detail.doc, e.detail.index);
       });
       view.addEventListener('create-overlay', (e) => this.#drawSection(e.detail.index));
       view.addEventListener('draw-annotation', (e) => {
@@ -229,6 +233,7 @@ class ReaderState {
       performance.mark('view-opened');
       this.#quickSection = sectionLookup(book.sections);
       this.fixedLayout = view.isFixedLayout;
+      this.speech.opened(book);
       this.toc = book.toc ?? [];
       this.applySettings(settings.values, settings.colors);
       await view.init({ lastLocation: this.decode(info.progress?.position) });
@@ -390,6 +395,7 @@ class ReaderState {
     // Текст под панелью уехал (листание, прокрутка, новый размер окна); заметку не теряем.
     if (this.popup && !this.popup.editing) this.popup = null;
     this.auto.relocated();
+    this.speech.relocated(detail);
     this.#track(detail);
     const position = detail.cfi ? this.#prefix + detail.cfi : null;
     if (position && position !== this.#saved) {
@@ -724,6 +730,7 @@ export const reader = new ReaderState();
   view: () => reader.view,
   search: () => reader.search,
   auto: () => reader.auto,
+  speech: () => reader.speech,
   settings: () => settings,
   panel: () => reader.panel,
   flush: () => reader.flush(),

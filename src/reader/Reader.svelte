@@ -7,6 +7,7 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import ChevronsDown from '@lucide/svelte/icons/chevrons-down';
   import ChevronsRight from '@lucide/svelte/icons/chevrons-right';
+  import Headphones from '@lucide/svelte/icons/headphones';
   import Maximize from '@lucide/svelte/icons/maximize';
   import Minimize from '@lucide/svelte/icons/minimize';
   import PanelLeft from '@lucide/svelte/icons/panel-left';
@@ -19,6 +20,7 @@
   import HighlightList from './HighlightList.svelte';
   import HighlightPopup from './HighlightPopup.svelte';
   import AutoScrollBar from './AutoScrollBar.svelte';
+  import ReadAloudBar from './ReadAloudBar.svelte';
   import { attachDocument, closeOverlays, onKey, onMouseUp, onViewClick, onWheel, togglePanel, withKey } from './input';
   import { readerApi } from './api';
   import ReaderSettings from './ReaderSettings.svelte';
@@ -157,6 +159,19 @@
     <div class="group">
       <button
         class="icon-button"
+        title={withKey(t.reader.speech.title, 'readAloud')}
+        aria-label={t.reader.speech.title}
+        aria-pressed={reader.speech.active}
+        disabled={!reader.location || !reader.speech.available}
+        onclick={(e) => {
+          reader.speech.toggle();
+          e.currentTarget.blur();
+        }}
+      >
+        <Headphones size={18} />
+      </button>
+      <button
+        class="icon-button"
         title={withKey(autoTitle, 'autoScroll')}
         aria-label={autoTitle}
         aria-pressed={reader.auto.active}
@@ -277,6 +292,7 @@
     {/if}
     <HighlightPopup />
     <AutoScrollBar />
+    <ReadAloudBar />
   </main>
 
   <footer class="bar bottom">

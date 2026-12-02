@@ -1,5 +1,6 @@
 <script lang="ts">
   import Copy from '@lucide/svelte/icons/copy';
+  import Headphones from '@lucide/svelte/icons/headphones';
   import Highlighter from '@lucide/svelte/icons/highlighter';
   import NotebookPen from '@lucide/svelte/icons/notebook-pen';
   import Strikethrough from '@lucide/svelte/icons/strikethrough';
@@ -58,6 +59,13 @@
     if (reader.popup?.editing && reader.popup.highlight === id) reader.closePopup();
   }
 
+  function readAloud() {
+    const selection = popup?.selection;
+    if (selection) void reader.speech.startAt(selection.doc, selection.range);
+    else if (highlight) void reader.speech.startAtCfi(highlight.position);
+    reader.closePopup(true);
+  }
+
   function copy() {
     const text = highlight?.text ?? popup?.selection?.text;
     if (text) navigator.clipboard.writeText(text).catch((err) => console.error('copy', err));
@@ -100,6 +108,11 @@
         <button class="icon-button" title={strings.copy} aria-label={strings.copy} onclick={copy}>
           <Copy size={16} />
         </button>
+        {#if reader.speech.available}
+          <button class="icon-button" title={t.reader.speech.fromHere} aria-label={t.reader.speech.fromHere} onclick={readAloud}>
+            <Headphones size={16} />
+          </button>
+        {/if}
         {#if highlight}
           <button class="icon-button" title={strings.remove} aria-label={strings.remove} onclick={() => reader.removeHighlight(highlight.id)}>
             <Trash size={16} />

@@ -70,6 +70,12 @@ export interface ReaderSettings {
   autoScrollLines: number;
   /** Автолистание (режим страниц, PDF, комиксы): секунд на страницу. */
   autoTurnSeconds: number;
+  /** Чтение вслух: голос для языка книги (первичный тег языка → voiceURI голоса Windows). */
+  ttsVoices: Record<string, string>;
+  /** Скорость голоса, 1 — обычная. */
+  ttsRate: number;
+  /** Громкость голоса, %. */
+  ttsVolume: number;
   /** Цвет и вид нового выделения: последние выбранные. */
   highlightColor: HighlightColor;
   highlightStyle: HighlightStyle;
@@ -102,6 +108,9 @@ export const DEFAULTS: ReaderSettings = {
   wheelInvert: false,
   autoScrollLines: 15,
   autoTurnSeconds: 30,
+  ttsVoices: {},
+  ttsRate: 1,
+  ttsVolume: 100,
   highlightColor: 'yellow',
   highlightStyle: 'highlight',
 };
@@ -116,6 +125,8 @@ export const LIMITS = {
   brightness: { min: 30, max: 100, step: 5 },
   autoScrollLines: { min: 2, max: 120, step: 1 },
   autoTurnSeconds: { min: 3, max: 300, step: 1 },
+  ttsRate: { min: 0.5, max: 3, step: 0.1 },
+  ttsVolume: { min: 10, max: 100, step: 5 },
 } as const;
 
 /** Отступы абзацев и расстояния между абзацами на выбор, em. */
@@ -128,11 +139,12 @@ const WEIGHT_STEP = 0.012;
 export const FONTS = ['Georgia', 'Cambria', 'Constantia', 'Palatino Linotype', 'Times New Roman', 'Segoe UI', 'Calibri', 'Verdana', 'Arial'];
 
 /** Вкладки настроек и их поля (кнопка «Сбросить» сбрасывает вкладку). */
-export type SettingsTab = 'text' | 'page' | 'colors' | 'controls';
+export type SettingsTab = 'text' | 'page' | 'colors' | 'speech' | 'controls';
 export const TAB_FIELDS: Record<SettingsTab, readonly (keyof ReaderSettings)[]> = {
   text: ['font', 'fontSize', 'lineHeight', 'weight', 'indent', 'spacing', 'justify', 'hyphenate'],
   page: ['margin', 'marginY', 'maxWidth', 'columns', 'flow', 'animation', 'autoHideBars', 'zoom', 'status'],
   colors: ['theme', 'custom', 'brightness'],
+  speech: ['ttsVoices', 'ttsRate', 'ttsVolume'],
   controls: ['zones', 'keys', 'wheel', 'wheelInvert'],
 };
 
@@ -221,6 +233,9 @@ function load(): ReaderSettings {
     wheelInvert: bool(saved.wheelInvert, DEFAULTS.wheelInvert),
     autoScrollLines: Math.round(clamp(saved.autoScrollLines, LIMITS.autoScrollLines, DEFAULTS.autoScrollLines)),
     autoTurnSeconds: Math.round(clamp(saved.autoTurnSeconds, LIMITS.autoTurnSeconds, DEFAULTS.autoTurnSeconds)),
+    ttsVoices: loadVoiceMap(saved.ttsVoices),
+    ttsRate: Math.round(clamp(saved.ttsRate, LIMITS.ttsRate, DEFAULTS.ttsRate) * 10) / 10,
+    ttsVolume: Math.round(clamp(saved.ttsVolume, LIMITS.ttsVolume, DEFAULTS.ttsVolume)),
     highlightColor: pick(saved.highlightColor, HIGHLIGHT_COLORS, DEFAULTS.highlightColor),
     highlightStyle: pick(saved.highlightStyle, HIGHLIGHT_STYLES, DEFAULTS.highlightStyle),
   };
@@ -236,6 +251,17 @@ function loadZones(value: unknown): ZoneAction[] {
  * Клавиши: сохранённые списки действий как есть (без повторов), у действий без сохранённого
  * списка (появившихся позже) — клавиши по умолчанию, если они не заняты.
  */
+/** Голоса по языкам: первичный тег языка → voiceURI. */
+function loadVoiceMap(value: unknown): Record<string, string> {
+  const voices: Record<string, string> = {};
+  if (value && typeof value === 'object') {
+    for (const [lang, uri] of Object.entries(value)) {
+      if (/^[a-z]{2,8}$/.test(lang) && typeof uri === 'string' && uri.length <= 300) voices[lang] = uri;
+    }
+  }
+  return voices;
+}
+
 function loadKeys(value: unknown): KeyMap {
   const saved = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
   const keys = {} as KeyMap;
@@ -386,6 +412,7 @@ ${s.spacing !== null ? `p { margin-block: 0 ${s.spacing}em !important; }` : ''}
 pre { white-space: pre-wrap !important; }
 ::highlight(burma-search) { background-color: rgb(255 150 50 / 0.4); }
 ::highlight(burma-search-current) { background-color: rgb(255 150 50 / 0.9); color: #000; }
+::highlight(burma-tts) { background-color: rgb(90 150 255 / 0.3); }
 a:any-link, a:any-link * { color: ${colors.link} !important; }
 aside[epub|type~="endnote"], aside[epub|type~="footnote"], aside[epub|type~="note"], aside[epub|type~="rearnote"] {
   display: none;

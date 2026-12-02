@@ -115,6 +115,16 @@ export function runAction(action: ZoneAction, combo?: string): boolean {
     case 'autoScroll':
       reader.auto.toggle();
       return true;
+    case 'readAloud':
+      reader.speech.playPause();
+      return true;
+    case 'readAloudNext':
+    case 'readAloudPrev':
+      // Без чтения вслух клавиши свободны.
+      if (!reader.speech.active) return false;
+      if (action === 'readAloudNext') reader.speech.next();
+      else reader.speech.prev();
+      return true;
     case 'autoScrollFaster':
     case 'autoScrollSlower':
       // Без автопрокрутки клавиши свободны.
@@ -178,6 +188,7 @@ export function onKey(e: KeyboardEvent): void {
     else if (reader.settingsOpen) reader.settingsOpen = false;
     else if (reader.panel) reader.panel = null;
     else if (reader.auto.active) reader.auto.stop();
+    else if (reader.speech.active || reader.speech.error) reader.speech.close();
     else if (reader.barsShown) reader.barsShown = false;
     else if (reader.fullscreen) void reader.toggleFullscreen();
     else return;

@@ -34,6 +34,8 @@ interface Host {
   /** Открыты панель, настройки или панель выделения: текст стоит. */
   readonly busy: boolean;
   barsShown: boolean;
+  /** Чтение вслух: с автопрокруткой не идёт. */
+  readonly speech: { stop(): void };
   turnPage(forward: boolean): Promise<unknown>;
 }
 
@@ -82,6 +84,7 @@ export class AutoScroll {
 
   start(): void {
     if (!this.#host.view) return;
+    this.#host.speech.stop();
     this.#host.barsShown = false;
     this.active = true;
     this.paused = false;

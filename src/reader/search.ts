@@ -15,8 +15,10 @@ export interface TextChunks {
   gaps: boolean[];
 }
 
-interface DocText extends TextChunks {
+export interface DocText extends TextChunks {
   nodes: Node[];
+  /** Перед куском — граница абзаца (не только <br>): для чтения вслух — пауза. */
+  blocks: boolean[];
 }
 
 export interface Excerpt {
@@ -69,7 +71,7 @@ const SKIPPED_ELEMENTS = new Set(['script', 'style', 'template', 'head', 'rt', '
 const NOTE_TYPES = /(^|\s)(footnote|endnote|note|rearnote)(\s|$)/;
 const OPS_NS = 'http://www.idpf.org/2007/ops';
 
-function isSpace(c: number): boolean {
+export function isSpace(c: number): boolean {
   return c === 32 || (c >= 9 && c <= 13) || c === 0xa0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000;
 }
 
@@ -176,11 +178,12 @@ function isHiddenNote(el: Element): boolean {
 }
 
 /** Текстовые узлы документа по порядку; сноски, которые читалка прячет, пропускаются. */
-function docText(root: Node): DocText {
+export function docText(root: Node): DocText {
   const doc = root.ownerDocument ?? (root as Document);
   const nodes: Node[] = [];
   const strs: string[] = [];
   const gaps: boolean[] = [];
+  const blocks: boolean[] = [];
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION, {
     acceptNode: (node) => {
       if (node.nodeType !== Node.ELEMENT_NODE) return NodeFilter.FILTER_ACCEPT;
@@ -203,10 +206,11 @@ function docText(root: Node): DocText {
     nodes.push(node);
     strs.push(text);
     gaps.push(gap || block !== lastBlock);
+    blocks.push(block !== lastBlock);
     lastBlock = block;
     gap = false;
   }
-  return { nodes, strs, gaps };
+  return { nodes, strs, gaps, blocks };
 }
 
 function toRange(doc: Document, text: DocText, h: Haystack, start: number, end: number): Range {

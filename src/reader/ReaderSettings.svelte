@@ -22,20 +22,46 @@
     type StatusItems,
     type ThemeChoice,
   } from './settings.svelte';
+  import { primaryLang } from './speech.svelte';
   import { reader } from './state.svelte';
 
   const s = $derived(settings.values);
   const text = t.reader.text;
   const decimal = new Intl.NumberFormat(t.locale, { maximumFractionDigits: 2 });
 
-  const tabs = $derived<SettingsTab[]>(
-    reader.fixedLayout ? ['page', 'colors', 'controls'] : ['text', 'page', 'colors', 'controls'],
-  );
+  const tabs = $derived<SettingsTab[]>([
+    ...(reader.fixedLayout ? [] : (['text'] as const)),
+    'page',
+    'colors',
+    // Голос — у книг с текстом (у комиксов его нет).
+    ...(reader.speech.available ? (['speech'] as const) : []),
+    'controls',
+  ]);
   const tab = $derived(tabs.includes(reader.settingsTab) ? reader.settingsTab : tabs[0]);
 
   $effect(() => {
     if (tab === 'text') reader.loadSystemFonts();
+    if (tab === 'speech') reader.speech.prepare();
   });
+
+  /** Язык книги: голос выбирается для него. */
+  const lang = $derived(reader.speech.lang);
+  const languageName = $derived.by(() => {
+    try {
+      return new Intl.DisplayNames([t.locale], { type: 'language' }).of(lang) ?? lang;
+    } catch {
+      return lang;
+    }
+  });
+  const voice = $derived(reader.speech.voiceFor(lang));
+  const ownVoices = $derived(reader.speech.voices.filter((v) => primaryLang(v.lang) === lang));
+  const otherVoices = $derived(reader.speech.voices.filter((v) => primaryLang(v.lang) !== lang));
+  const voiceName = (v: SpeechSynthesisVoice) => v.name.replace(/^Microsoft\s+/, '');
+
+  function setVoice(uri: string) {
+    settings.set({ ttsVoices: { ...s.ttsVoices, [lang]: uri } });
+    reader.speech.refresh();
+  }
 
   /** Шрифты системы после основных; выбранный шрифт, которого нет в системе, — тоже в списке. */
   const otherFonts = $derived.by(() => {
@@ -336,6 +362,64 @@
             </li>
           {/each}
         </ul>
+      </section>
+    {:else if tab === 'speech'}
+      <section>
+        <h3><label for="reader-voice">{text.voice(languageName)}</label></h3>
+        {#if reader.speech.voices.length}
+          <select id="reader-voice" class="field" value={voice?.voiceURI ?? ''} onchange={(e) => setVoice(e.currentTarget.value)}>
+            {#if ownVoices.length}
+              <optgroup label={text.voicesOwn}>
+                {#each ownVoices as v (v.voiceURI)}
+                  <option value={v.voiceURI}>{voiceName(v)}</option>
+                {/each}
+              </optgroup>
+            {/if}
+            {#if otherVoices.length}
+              <optgroup label={text.voicesOther}>
+                {#each otherVoices as v (v.voiceURI)}
+                  <option value={v.voiceURI}>{voiceName(v)}</option>
+                {/each}
+              </optgroup>
+            {/if}
+          </select>
+          {#if !ownVoices.length}
+            <p class="note">{text.noVoiceForLang}</p>
+          {/if}
+        {:else}
+          <p class="note">{text.voicesLoading}</p>
+        {/if}
+      </section>
+      <section>
+        <h3><label for="reader-rate">{text.rate}</label></h3>
+        <div class="with-value">
+          <input
+            id="reader-rate"
+            type="range"
+            {...LIMITS.ttsRate}
+            value={s.ttsRate}
+            oninput={(e) => settings.set({ ttsRate: Number(e.currentTarget.value) })}
+            onchange={() => reader.speech.refresh()}
+          />
+          <span class="value">{t.reader.speech.rate(s.ttsRate)}</span>
+        </div>
+      </section>
+      <section>
+        <h3><label for="reader-volume">{text.volume}</label></h3>
+        <div class="with-value">
+          <input
+            id="reader-volume"
+            type="range"
+            {...LIMITS.ttsVolume}
+            value={s.ttsVolume}
+            oninput={(e) => settings.set({ ttsVolume: Number(e.currentTarget.value) })}
+            onchange={() => reader.speech.refresh()}
+          />
+          <span class="value">{s.ttsVolume} %</span>
+        </div>
+      </section>
+      <section>
+        <button class="button" disabled={reader.speech.active} onclick={() => reader.speech.preview()}>{text.voiceTry}</button>
       </section>
     {:else}
       <section>

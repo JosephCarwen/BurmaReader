@@ -8,7 +8,9 @@
   - в `view.js` убраны `makeBook` с загрузчиками архивов (zip.js, MOBI, CBZ, PDF) и `initTTS`:
     книги собирает `src/reader/book.ts`, файлы EPUB распаковывает ядро на Rust, FB2 ядро переводит
     в XHTML само (`src-tauri/src/formats/fb2_html.rs`, разметка как в fb2.js), PDF открывает свой
-    адаптер на pdf.js (`src/reader/pdf.ts`), страницы CBZ ядро отдаёт по одной;
+    адаптер на pdf.js (`src/reader/pdf.ts`), страницы CBZ ядро отдаёт по одной; в `lastLocation`
+    (событие relocate) есть причина `reason`: чтение вслух отличает перевёрстку (`'anchor'`)
+    от листания читателем;
   - в `epub.js` классу EPUB добавлены `loadItem` и `unloadItem`: ими грузятся части больших
     файлов XHTML (`src/reader/book.ts`);
   - в `paginator.js` (`getVisibleRange`) скрытые элементы не считаются видимыми: их нулевой

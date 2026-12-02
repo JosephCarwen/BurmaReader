@@ -101,6 +101,7 @@ const PAGE_CSS = `
 html, body { margin: 0; padding: 0; }
 ::highlight(burma-search) { background-color: rgb(255 150 50 / 0.35); }
 ::highlight(burma-search-current) { background-color: rgb(255 150 50 / 0.75); }
+::highlight(burma-tts) { background-color: rgb(90 150 255 / 0.35); }
 .textLayer {
   position: absolute; inset: 0; overflow: clip; opacity: 1; z-index: 0;
   text-align: initial; line-height: 1; letter-spacing: normal; word-spacing: normal;
