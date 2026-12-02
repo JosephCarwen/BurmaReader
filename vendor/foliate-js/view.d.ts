@@ -82,10 +82,11 @@ export class View extends HTMLElement {
   next(distance?: number): Promise<void>;
   goLeft(): Promise<void>;
   goRight(): Promise<void>;
-  getCFI(index: number, range?: Range | null): string;
+  /** cache — для многих диапазонов одного неизменного документа (новый Map на документ). */
+  getCFI(index: number, range?: Range | null, cache?: Map<Node, unknown>): string;
   getSectionFractions(): number[];
   /** Глава (и страница печатного издания) места в разделе. */
-  getProgressOf(index: number, range: Range): { tocItem?: TocItem | null; pageItem?: TocItem | null };
+  getProgressOf(index: number, range?: Range | null): { tocItem?: TocItem | null; pageItem?: TocItem | null };
   resolveCFI(cfi: string): Resolved;
   /** Рисует выделение, если его раздел загружен (событие draw-annotation); remove — стирает. */
   addAnnotation(annotation: Annotation, remove?: boolean): Promise<{ index: number; label: string } | undefined>;

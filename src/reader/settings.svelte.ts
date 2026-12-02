@@ -374,6 +374,8 @@ ${s.spacing !== null ? `p { margin-block: 0 ${s.spacing}em !important; }` : ''}
 [align="center"] { text-align: center; }
 [align="justify"] { text-align: justify; }
 pre { white-space: pre-wrap !important; }
+::highlight(burma-search) { background-color: rgb(255 150 50 / 0.4); }
+::highlight(burma-search-current) { background-color: rgb(255 150 50 / 0.9); color: #000; }
 a:any-link, a:any-link * { color: ${colors.link} !important; }
 aside[epub|type~="endnote"], aside[epub|type~="footnote"], aside[epub|type~="note"], aside[epub|type~="rearnote"] {
   display: none;

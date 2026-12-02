@@ -21,6 +21,7 @@ import { BookLoadError, openBook } from './book';
 import type { Book } from '../../vendor/foliate-js/types';
 import { colorValue, drawHighlight, highlightsMarkdown, rangeFraction, rangeRect, sectionLookup, type HighlightColor, type Rect } from './highlights';
 import { BookMap, unitsPerMinute } from './progress';
+import { SearchState } from './search.svelte';
 import { SessionTracker, type Turn } from './session';
 import { preloadPdf } from './pdf';
 import { bookStyles, settings, styleKey, type ReaderSettings, type SettingsTab, type ThemeColors } from './settings.svelte';
@@ -106,7 +107,7 @@ class ReaderState {
   fixedLayout = $state(false);
   canGoBack = $state(false);
   canGoForward = $state(false);
-  panel = $state<'toc' | 'bookmarks' | 'highlights' | null>(null);
+  panel = $state<'toc' | 'bookmarks' | 'highlights' | 'search' | null>(null);
   settingsOpen = $state(false);
   /** Открытая вкладка настроек (помнится, пока окно открыто). */
   settingsTab = $state<SettingsTab>('text');
@@ -136,6 +137,10 @@ class ReaderState {
   /** Знаков в единице размера на видимой странице. */
   pageRatio = $state<number | null>(null);
   readonly session = new SessionTracker(this.ref);
+  /** Поиск по тексту книги. */
+  readonly search: SearchState = new SearchState(this);
+  /** Растёт по Ctrl+F: строка поиска получает фокус (и когда вкладка поиска уже открыта). */
+  searchFocus = $state(0);
 
   view: View | null = null;
   /** Вызывается для каждого загруженного документа книги (обработчики клавиш и мыши). */
@@ -198,6 +203,7 @@ class ReaderState {
       view.addEventListener('load', (e) => {
         this.onDocument?.(e.detail.doc);
         this.#refine(e.detail.doc, e.detail.index);
+        this.search.attach(e.detail.doc, e.detail.index);
       });
       view.addEventListener('create-overlay', (e) => this.#drawSection(e.detail.index));
       view.addEventListener('draw-annotation', (e) => {
@@ -655,6 +661,13 @@ class ReaderState {
     }
   }
 
+  /** Вкладка поиска и фокус в строке поиска. */
+  openSearch(): void {
+    this.panel = 'search';
+    this.settingsOpen = false;
+    this.searchFocus++;
+  }
+
   goToHighlight = (highlight: Highlight) => {
     const cfi = this.decode(highlight.position);
     if (cfi) this.goTo(cfi);
@@ -700,6 +713,8 @@ export const reader = new ReaderState();
   next: () => reader.view?.next(),
   turn: (forward = true) => reader.turnPage(forward),
   view: () => reader.view,
+  search: () => reader.search,
+  panel: () => reader.panel,
   flush: () => reader.flush(),
   session: () => reader.session.totals(),
   remaining: () => reader.remaining,

@@ -11,6 +11,7 @@ import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import type { Book, FixedPage, TocItem } from '../../vendor/foliate-js/types';
 import { bookUrl, type BookRef, type ReaderBook } from './api';
 import { PDF_PAGE_SIZE } from './progress';
+import { TEXT_LAYER_EVENT } from './search';
 
 type PdfLib = typeof PdfJs;
 
@@ -98,6 +99,8 @@ const PAGE_CSS = `
   --scale-round-y: 1px;
 }
 html, body { margin: 0; padding: 0; }
+::highlight(burma-search) { background-color: rgb(255 150 50 / 0.35); }
+::highlight(burma-search-current) { background-color: rgb(255 150 50 / 0.75); }
 .textLayer {
   position: absolute; inset: 0; overflow: clip; opacity: 1; z-index: 0;
   text-align: initial; line-height: 1; letter-spacing: normal; word-spacing: normal;
@@ -196,6 +199,7 @@ async function renderPage(lib: PdfLib, page: PDFPageProxy, doc: Document, zoom: 
     text.append(end);
     text.onpointerdown = () => text.classList.add('selecting');
     text.onpointerup = () => text.classList.remove('selecting');
+    doc.dispatchEvent(new Event(TEXT_LAYER_EVENT));
   }
   // pdf.js прячет так служебные canvas, которые TextLayer добавляет в документ окна.
   for (const hidden of document.querySelectorAll<HTMLCanvasElement>('.hiddenCanvasElement')) {
@@ -327,6 +331,23 @@ export async function makePdf(info: ReaderBook): Promise<Book> {
     resolveHref: async (href) => ({ index: await pageIndex(href) }),
     splitTOCHref: (href: string) => [Number(href), null],
     getTOCFragment: (doc) => doc.documentElement,
+    // Строки слоя текста pdf.js по порядку; после строки с hasEOL — перенос (в слое текста — <br>).
+    pageText: async (index) => {
+      const content = await (await getPage(index)).getTextContent();
+      const strs: string[] = [];
+      const gaps: boolean[] = [];
+      let gap = false;
+      for (const item of content.items) {
+        if (!('str' in item)) continue;
+        if (item.str) {
+          strs.push(item.str);
+          gaps.push(gap);
+          gap = false;
+        }
+        if (item.hasEOL) gap = true;
+      }
+      return { strs, gaps };
+    },
     rendered: async () => {
       await Promise.all(drawing);
     },

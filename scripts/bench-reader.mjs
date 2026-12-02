@@ -10,7 +10,9 @@
  * Время «до показа» — от вызова команды (как щелчок по «Читать») до показа окна: страница уже
  * отрисована на нужной позиции (ядро печатает BURMA_READER_READY). «Первый кадр» — до первого
  * кадра после показа. Позиция: книгу листают в середину, закрывают окно и открывают снова —
- * CFI видимой страницы должен совпасть.
+ * CFI видимой страницы должен совпасть. Поиск по книге — слово со страницы в середине книги,
+ * как Enter в панели поиска: переход к ближайшему совпадению, весь поиск и самая долгая пауза
+ * между кадрами за время поиска.
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -143,6 +145,37 @@ async function pageTurns(page, count) {
   })()`);
 }
 
+/** Поиск по книге (как Enter в панели поиска) от середины книги: слово с видимой страницы. */
+async function searchText(page) {
+  return page.evaluate(`(async () => {
+    const b = window.__burmaReader;
+    const view = b.view();
+    const pause = (ms) => new Promise((res) => setTimeout(res, ms));
+    await view.goToFraction(0.5);
+    await pause(400);
+    let text = '';
+    for (const { doc } of view.renderer.getContents()) text += ' ' + ((doc.querySelector('.textLayer') ?? doc.body)?.textContent ?? '');
+    const query = text.split(/[\\s.,;:!?«»—()"'„“]+/).filter((w) => w.length > 5)[3] ?? 'the';
+    const search = b.search();
+    let maxGap = 0, last = 0, on = true, jumpMs = null;
+    const t0 = performance.now();
+    const frame = (t) => {
+      if (last) maxGap = Math.max(maxGap, t - last);
+      last = t;
+      if (jumpMs === null && search.current >= 0) jumpMs = performance.now() - t0;
+      if (on) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+    await search.start(query);
+    const totalMs = performance.now() - t0;
+    await pause(200);
+    on = false;
+    const result = { query, hits: search.hits.length, truncated: search.truncated, noText: search.noText, totalMs, jumpMs, maxGapMs: maxGap };
+    search.clear();
+    return result;
+  })()`);
+}
+
 const report = { date: new Date().toISOString(), exe, library, repeat, books: [] };
 try {
   await waitReady(child);
@@ -164,6 +197,10 @@ try {
     if (first.error) result.errors.push(first.error);
     const turns = await pageTurns(first.page, 20);
     if (turns.length) result.turns = stats(turns);
+    result.search = await searchText(first.page).catch((e) => {
+      result.errors.push(`поиск: ${e.message}`);
+      return null;
+    });
     await closeBook(first, book);
 
     for (let i = 0; i < repeat; i++) {
@@ -200,6 +237,13 @@ try {
   console.log('\nЛистание (от next() до кадра), мс: медиана / p90 / макс');
   for (const b of report.books.filter((b) => b.turns)) {
     console.log(`  ${b.title.slice(0, 30).padEnd(31)} ${fixed(b.turns.median, 1)} / ${fixed(b.turns.p90, 1)} / ${fixed(b.turns.max, 1)}`);
+  }
+
+  console.log('\nПоиск по книге от середины, мс: переход к ближайшему / весь поиск / самая долгая пауза кадров');
+  for (const b of report.books.filter((b) => b.search)) {
+    const s = b.search;
+    const found = s.noText ? 'нет текста' : `«${s.query}»: ${s.hits}${s.truncated ? '+' : ''} совп.`;
+    console.log(`  ${b.title.slice(0, 30).padEnd(31)} ${fixed(s.jumpMs)} / ${fixed(s.totalMs)} / ${fixed(s.maxGapMs)}  (${found})`);
   }
 
   // Память: с открытой большой книгой и после закрытия всех окон читалки.

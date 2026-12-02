@@ -32,7 +32,7 @@ export function changeFontSize(direction: 1 | -1): void {
   settings.set({ fontSize: Math.min(max, Math.max(min, settings.values.fontSize + direction)) });
 }
 
-export function togglePanel(panel: 'toc' | 'bookmarks' | 'highlights'): void {
+export function togglePanel(panel: 'toc' | 'bookmarks' | 'highlights' | 'search'): void {
   reader.panel = reader.panel === panel ? null : panel;
   reader.settingsOpen = false;
 }
@@ -102,6 +102,15 @@ export function runAction(action: ZoneAction, combo?: string): boolean {
     case 'bookmarks':
     case 'highlights':
       togglePanel(action);
+      return true;
+    case 'search':
+      reader.openSearch();
+      return true;
+    case 'searchNext':
+    case 'searchPrev':
+      // Искать ещё нечего — строка поиска.
+      if (reader.search.hits.length) reader.search.step(action === 'searchNext' ? 1 : -1);
+      else reader.openSearch();
       return true;
     case 'bookmark':
       void reader.toggleBookmark();
@@ -198,7 +207,7 @@ export function closeOverlays(target: Element | null, onPage: boolean): void {
     reader.settingsOpen = false;
     closed = true;
   }
-  if (reader.panel && !target?.closest?.('.panel, .contents-toggle')) {
+  if (reader.panel && !target?.closest?.('.panel, .contents-toggle, .search-toggle')) {
     reader.panel = null;
     closed = true;
   }

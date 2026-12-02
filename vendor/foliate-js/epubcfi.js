@@ -257,14 +257,33 @@ const partsToNode = (node, parts, filter) => {
     }
 }
 
-const nodeToParts = (node, offset, filter) => {
+// BurmaReader: cache (Map) — для многих диапазонов одного неизменного документа (поиск по книге):
+// разметка детей узла и номера детей в ней считаются один раз. Без него у body в тысячи абзацев
+// (часть большого файла) каждый диапазон стоил около 1 мс.
+const indexedChildren = (node, filter, cache) => {
+    if (!cache) return { indexed: indexChildNodes(node, filter) }
+    let entry = cache.get(node)
+    if (!entry) {
+        const indexed = indexChildNodes(node, filter)
+        const positions = new Map()
+        indexed.forEach((x, i) => {
+            if (Array.isArray(x)) for (const n of x) positions.set(n, i)
+            else if (x && typeof x === 'object') positions.set(x, i)
+        })
+        entry = { indexed, positions }
+        cache.set(node, entry)
+    }
+    return entry
+}
+
+const nodeToParts = (node, offset, filter, cache) => {
     let { id, parentNode } = node
     while (filter && parentNode
         && parentNode !== node.ownerDocument.documentElement
         && filter(parentNode) === NodeFilter.FILTER_SKIP)
         parentNode = parentNode.parentNode
-    const indexed = indexChildNodes(parentNode, filter)
-    const index = indexed.findIndex(x =>
+    const { indexed, positions } = indexedChildren(parentNode, filter, cache)
+    const index = positions ? (positions.get(node) ?? -1) : indexed.findIndex(x =>
         Array.isArray(x) ? x.some(x => x === node) : x === node)
     // adjust offset as if merging the text nodes in the chunk
     const chunk = indexed[index]
@@ -280,16 +299,16 @@ const nodeToParts = (node, offset, filter) => {
     }
     const part = { id, index, offset }
     return (parentNode !== node.ownerDocument.documentElement
-        ? nodeToParts(parentNode, null, filter).concat(part) : [part])
+        ? nodeToParts(parentNode, null, filter, cache).concat(part) : [part])
         // remove ignored nodes
         .filter(x => x.index !== -1)
 }
 
-export const fromRange = (range, filter) => {
+export const fromRange = (range, filter, cache) => {
     const { startContainer, startOffset, endContainer, endOffset } = range
-    const start = nodeToParts(startContainer, startOffset, filter)
+    const start = nodeToParts(startContainer, startOffset, filter, cache)
     if (range.collapsed) return toString([start])
-    const end = nodeToParts(endContainer, endOffset, filter)
+    const end = nodeToParts(endContainer, endOffset, filter, cache)
     return buildRange([start], [end])
 }
 

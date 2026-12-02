@@ -8,6 +8,7 @@
   import Maximize from '@lucide/svelte/icons/maximize';
   import Minimize from '@lucide/svelte/icons/minimize';
   import PanelLeft from '@lucide/svelte/icons/panel-left';
+  import SearchIcon from '@lucide/svelte/icons/search';
   import TypeIcon from '@lucide/svelte/icons/type';
   import { onMount, tick } from 'svelte';
   import type { TocItem } from '../../vendor/foliate-js/view.js';
@@ -18,6 +19,7 @@
   import { attachDocument, closeOverlays, onKey, onMouseUp, onViewClick, onWheel, togglePanel, withKey } from './input';
   import { readerApi } from './api';
   import ReaderSettings from './ReaderSettings.svelte';
+  import SearchPanel from './SearchPanel.svelte';
   import { applyTheme, settings } from './settings.svelte';
   import { reader } from './state.svelte';
   import TocTree from './TocTree.svelte';
@@ -148,6 +150,15 @@
     <div class="title" title={title}>{title}</div>
     <div class="group">
       <button
+        class="icon-button search-toggle"
+        title={withKey(t.reader.search.title, 'search')}
+        aria-label={t.reader.search.title}
+        aria-pressed={reader.panel === 'search'}
+        onclick={() => (reader.panel === 'search' ? (reader.panel = null) : reader.openSearch())}
+      >
+        <SearchIcon size={18} />
+      </button>
+      <button
         class="icon-button"
         class:marked
         title={withKey(marked ? t.reader.removeBookmark : t.reader.addBookmark, 'bookmark')}
@@ -208,16 +219,26 @@
     {#if reader.panel}
       <aside class="panel" bind:this={panelEl}>
         <div class="tabs" role="tablist">
-          <button role="tab" aria-selected={reader.panel === 'toc'} onclick={() => (reader.panel = 'toc')}>{t.reader.toc}</button>
+          <button role="tab" aria-selected={reader.panel === 'toc'} onclick={() => (reader.panel = 'toc')}><span class="label">{t.reader.toc}</span></button>
           <button role="tab" aria-selected={reader.panel === 'bookmarks'} onclick={() => (reader.panel = 'bookmarks')}>
-            {t.reader.bookmarks}{#if reader.bookmarks.length}<span class="count">{reader.bookmarks.length}</span>{/if}
+            <span class="label">{t.reader.bookmarks}</span>{#if reader.bookmarks.length}<span class="count">{reader.bookmarks.length}</span>{/if}
           </button>
           <button role="tab" aria-selected={reader.panel === 'highlights'} onclick={() => (reader.panel = 'highlights')}>
-            {t.reader.highlights.title}{#if reader.highlights.length}<span class="count">{reader.highlights.length}</span>{/if}
+            <span class="label">{t.reader.highlights.title}</span>{#if reader.highlights.length}<span class="count">{reader.highlights.length}</span>{/if}
+          </button>
+          <button
+            role="tab"
+            class="search-tab"
+            aria-selected={reader.panel === 'search'}
+            title={withKey(t.reader.search.title, 'search')}
+            aria-label={t.reader.search.title}
+            onclick={() => reader.openSearch()}
+          >
+            <SearchIcon size={16} />
           </button>
         </div>
-        <!-- Список выделений прокручивается сам (он виртуальный), а не вся панель. -->
-        <div class="panel-body" class:fill={reader.panel === 'highlights'}>
+        <!-- Списки выделений и найденного прокручиваются сами (они виртуальные), а не вся панель. -->
+        <div class="panel-body" class:fill={reader.panel === 'highlights' || reader.panel === 'search'}>
           {#if reader.panel === 'toc'}
             {#if reader.toc.length}
               <TocTree items={reader.toc} current={currentToc} path={tocPath} onselect={selectToc} />
@@ -226,8 +247,10 @@
             {/if}
           {:else if reader.panel === 'bookmarks'}
             <BookmarkList />
-          {:else}
+          {:else if reader.panel === 'highlights'}
             <HighlightList />
+          {:else}
+            <SearchPanel />
           {/if}
         </div>
       </aside>
@@ -395,7 +418,7 @@
     z-index: 30;
     display: flex;
     flex-direction: column;
-    width: min(340px, 85%);
+    width: min(360px, 85%);
     border-right: 1px solid var(--border-strong);
     background: var(--panel);
     box-shadow: var(--shadow);
@@ -411,9 +434,11 @@
 
   .tabs button {
     display: inline-flex;
+    flex: 0 1 auto;
     align-items: center;
     gap: 6px;
-    padding: 6px 10px;
+    min-width: 0;
+    padding: 6px 9px;
     border: none;
     border-bottom: 2px solid transparent;
     background: none;
@@ -425,7 +450,19 @@
     color: var(--text);
   }
 
+  .tabs .label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tabs .search-tab {
+    flex: none;
+    margin-left: auto;
+  }
+
   .count {
+    flex: none;
     padding: 0 6px;
     border-radius: 9px;
     background: var(--chip-bg);

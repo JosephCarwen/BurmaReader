@@ -310,10 +310,11 @@ export class View extends HTMLElement {
             this.#emit('show-annotation', { value, index, range })
         }
     }
-    getCFI(index, range) {
+    // BurmaReader: cache — см. fromRange в epubcfi.js (много диапазонов одного документа).
+    getCFI(index, range, cache) {
         const baseCFI = this.book.sections[index].cfi ?? CFI.fake.fromIndex(index)
         if (!range) return baseCFI
-        return CFI.joinIndir(baseCFI, CFI.fromRange(range))
+        return CFI.joinIndir(baseCFI, CFI.fromRange(range, undefined, cache))
     }
     resolveCFI(cfi) {
         if (this.book.resolveCFI)
