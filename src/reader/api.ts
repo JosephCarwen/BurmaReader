@@ -1,7 +1,7 @@
 /** Команды ядра для читалки (src-tauri/src/reader.rs) и адреса файлов книги (book_files.rs). */
 import { invoke } from '@tauri-apps/api/core';
 
-export type BookFormat = 'EPUB' | 'FB2' | 'FBZ' | 'PDF';
+export type BookFormat = 'EPUB' | 'FB2' | 'FBZ' | 'PDF' | 'MOBI' | 'AZW3' | 'AZW' | 'PRC' | 'CBZ';
 
 export interface ReadingProgress {
   /** CFI начала страницы (у PDF — CFI страницы). */
@@ -67,7 +67,7 @@ export interface ReaderBook {
   format: BookFormat;
   /** Размер файла в байтах. */
   size: number;
-  /** Файлы архива EPUB. */
+  /** Файлы архива EPUB, у CBZ — страницы по порядку. */
   entries: ArchiveEntry[];
   splits: SplitEntry[];
   fb2: Fb2Manifest | null;

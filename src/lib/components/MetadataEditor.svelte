@@ -45,7 +45,7 @@
 
   const LANGUAGES = ['ru', 'en', 'uk', 'be', 'de', 'fr', 'es', 'it', 'pl', 'cs', 'ja', 'zh'];
   const COVER_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'];
-  const BOOK_EXTENSIONS = ['epub', 'fb2', 'fbz', 'zip', 'pdf'];
+  const BOOK_EXTENSIONS = ['epub', 'fb2', 'fbz', 'zip', 'pdf', 'mobi', 'azw3', 'azw', 'prc', 'cbz'];
 
   const empty = (): Form => ({
     title: '',

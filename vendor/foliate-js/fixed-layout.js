@@ -173,8 +173,11 @@ export class FixedLayout extends HTMLElement {
             this.#side = 'center'
             this.#render()
         } else {
-            this.#left = await this.#createFrame(left)
-            this.#right = await this.#createFrame(right)
+            // BurmaReader: страницы разворота грузятся одновременно (было: по очереди,
+            // разворот комикса открывался вдвое дольше); фреймы встают в порядке вызова
+            const frames = await Promise.all([this.#createFrame(left), this.#createFrame(right)])
+            this.#left = frames[0]
+            this.#right = frames[1]
             this.#side = this.#left.blank ? 'right'
                 : this.#right.blank ? 'left' : side
             this.#render()

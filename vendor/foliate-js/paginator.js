@@ -226,6 +226,10 @@ class View {
     #column = true
     #size
     #layout = {}
+    // BurmaReader: документ раздела загружен. Раньше paginator.render() (изменение размера,
+    // атрибутов) верстал пустой about:blank, пока раздел грузился, и expand() ставил iframe
+    // ширину 0: первая вёрстка раздела в колонки шириной 0 шла в 10 раз дольше
+    #loaded = false
     constructor({ container, onExpand }) {
         this.container = container
         this.onExpand = onExpand
@@ -277,6 +281,7 @@ class View {
                 this.#contentRange.selectNodeContents(doc.body)
                 const layout = beforeRender?.({ vertical, rtl, background })
                 this.#iframe.style.display = 'block'
+                this.#loaded = true
                 this.render(layout)
                 this.#observer.observe(doc.body)
 
@@ -291,7 +296,7 @@ class View {
         })
     }
     render(layout) {
-        if (!layout) return
+        if (!layout || !this.#loaded) return
         this.#column = layout.flow !== 'scrolled'
         this.#layout = layout
         if (this.#column) this.columnize(layout)
@@ -368,6 +373,7 @@ class View {
         }
     }
     expand() {
+        if (!this.#loaded) return
         const { documentElement } = this.document
         if (this.#column) {
             const side = this.#vertical ? 'height' : 'width'

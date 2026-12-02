@@ -1,7 +1,6 @@
 //! Редактор метаданных: изменение книг, перенос файлов, обложки.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use burmareader_lib::error::Error;
@@ -22,6 +21,8 @@ use burmareader_lib::library::reading::{self, SessionData};
 use burmareader_lib::library::replace::{self, ReplaceField, ReplaceSpec};
 use burmareader_lib::library::{Library, now};
 
+mod common;
+
 struct Quiet;
 
 impl Observer for Quiet {
@@ -38,10 +39,13 @@ fn library() -> Fixture {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let lib = Library::open(root.path(), cache.path()).unwrap();
-    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures");
-    let summary = import::run(&lib, &[fixtures], &AtomicBool::new(false), &mut Quiet);
+    let src = common::book_folder(&common::LIBRARY_BOOKS);
+    let summary = import::run(
+        &lib,
+        &[src.path().to_path_buf()],
+        &AtomicBool::new(false),
+        &mut Quiet,
+    );
     assert_eq!(summary.progress.added, 7, "{summary:?}");
     Fixture {
         lib,
@@ -646,9 +650,7 @@ fn regex_escape(s: &str) -> String {
 fn adds_and_removes_formats_and_edits_cover() {
     let f = library();
     let mut conn = f.lib.connect().unwrap();
-    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures");
+    let fixtures = common::fixtures();
     let epub_only = f
         .ids("format:epub -format:fb2 -format:pdf -format:fbz")
         .into_iter()

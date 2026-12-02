@@ -167,3 +167,83 @@ fn broken_file_is_an_error_not_a_panic() {
     let err = formats::parse(&path, Format::Epub).unwrap_err();
     assert_eq!(err.code(), "invalid_book");
 }
+
+#[test]
+fn mobi6_exth_metadata_and_cover() {
+    let book = parse("mobi6.mobi");
+    let m = &book.meta;
+    assert_eq!(m.title.as_deref(), Some("Зимнее утро"));
+    let names: Vec<&str> = m.authors.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["Александр Пушкин", "Иван Петров", "Пётр Иванов"]
+    );
+    assert_eq!(m.authors[0].sort.as_deref(), Some("Пушкин, Александр"));
+    assert_eq!(m.tags, vec!["Поэзия", "Классика", "Русская"]);
+    assert_eq!(
+        m.description.as_deref(),
+        Some("Стихи & проза.\n\nВторой абзац.")
+    );
+    assert_eq!(m.publisher.as_deref(), Some("Азбука"));
+    assert_eq!(m.language.as_deref(), Some("ru"));
+    assert_eq!(m.published.as_deref(), Some("1829-11-03"));
+    assert_eq!(m.isbn.as_deref(), Some("9785389010068"));
+    assert!(
+        book.cover
+            .as_deref()
+            .is_some_and(|c| c.starts_with(b"\x89PNG")),
+        "cover is image record 0 (EXTH 201)"
+    );
+}
+
+#[test]
+fn kf8_header_windows_1252_and_thumbnail() {
+    let book = parse("kf8.azw3");
+    assert_eq!(book.meta.title.as_deref(), Some("Café Society"));
+    assert_eq!(book.meta.authors[0].name, "Zoë Smith");
+    assert_eq!(
+        book.meta.language.as_deref(),
+        Some("en"),
+        "from MOBI locale"
+    );
+    assert!(
+        book.cover
+            .as_deref()
+            .is_some_and(|c| c.starts_with(&[0xFF, 0xD8])),
+        "thumbnail (EXTH 202) when there is no cover"
+    );
+}
+
+#[test]
+fn mobi_with_drm_and_palm_text_are_rejected() {
+    let drm = formats::parse(&fixture("drm.mobi"), Format::Mobi).unwrap_err();
+    assert_eq!(drm.code(), "drm");
+    let palm = formats::parse(&fixture("palmdoc.prc"), Format::Prc).unwrap_err();
+    assert_eq!(palm.code(), "unsupported_format");
+}
+
+#[test]
+fn cbz_comic_info_and_front_cover() {
+    let book = parse("comic.cbz");
+    let m = &book.meta;
+    assert_eq!(m.title.as_deref(), Some("Ёжик в тумане"));
+    assert_eq!(m.series.as_deref(), Some("Сказки"));
+    assert_eq!(m.series_index, Some(2.0));
+    assert_eq!(m.authors[0].name, "Сергей Козлов");
+    assert_eq!(m.tags, vec!["Сказка", "Детям"]);
+    assert_eq!(m.published.as_deref(), Some("1975"));
+    // Обложка — вторая страница по порядку (2.png), а не первая в архиве (10.jpg).
+    assert!(
+        book.cover
+            .as_deref()
+            .is_some_and(|c| c.starts_with(b"\x89PNG"))
+    );
+
+    let file = std::fs::File::open(fixture("comic.cbz")).unwrap();
+    let zip = zip::ZipArchive::new(file).unwrap();
+    let pages: Vec<String> = formats::cbz::pages(&zip)
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(pages, vec!["pages/1.jpg", "pages/2.png", "pages/10.jpg"]);
+}

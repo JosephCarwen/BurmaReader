@@ -6,7 +6,9 @@
 //!   большой файл XHTML отдаётся и частями: `?piece=<n>`, а `?anchors` — в какой части какой id
 //!   (см. formats::xhtml_split);
 //! - `/<библиотека>/<id>/FB2/~s/<n>` и `/~b/<id>` (и у FBZ) — раздел книги FB2, переведённый
-//!   в XHTML, и картинка из неё (см. formats::fb2_html).
+//!   в XHTML, и картинка из неё (см. formats::fb2_html);
+//! - `/<библиотека>/<id>/CBZ/<путь>` — страница комикса из архива; MOBI, AZW3, AZW и PRC отдаются
+//!   файлом целиком (их разбирает foliate-js).
 //!
 //! id библиотеки в пути: после смены библиотеки окно читалки не получит чужую книгу с тем же id.
 
@@ -221,6 +223,18 @@ pub fn format_path(lib: &Library, id: i64, format: Format) -> Result<PathBuf> {
     Ok(lib.book_dir(&file.dir).join(file.file_name))
 }
 
+/// Страницы комикса CBZ по порядку чтения (из центрального каталога, без распаковки).
+pub fn cbz_pages(path: &Path) -> Result<Vec<ArchiveEntry>> {
+    let zip = ZipArchive::new(BufReader::new(File::open(path)?))?;
+    Ok(crate::formats::cbz::pages(&zip)
+        .into_iter()
+        .map(|p| ArchiveEntry {
+            name: p.name,
+            size: p.size,
+        })
+        .collect())
+}
+
 /// Список файлов EPUB (из центрального каталога, без распаковки).
 pub fn epub_entries(path: &Path) -> Result<Vec<ArchiveEntry>> {
     let zip = ZipArchive::new(BufReader::new(File::open(path)?))?;
@@ -342,10 +356,12 @@ fn serve(
         if matches!(format, Format::Fb2 | Format::Fbz) {
             return fb2_part(lib, id, format, &entry);
         }
-        if format != Format::Epub {
+        if !matches!(format, Format::Epub | Format::Cbz) {
             return Err(Error::NotFound.into());
         }
-        if let Some(query) = query.filter(|q| !q.is_empty()) {
+        if let Some(query) = query.filter(|q| !q.is_empty())
+            && format == Format::Epub
+        {
             return epub_part(lib, id, &entry, query);
         }
         let mut zip = ZipArchive::new(BufReader::new(File::open(&file)?)).map_err(Error::from)?;
@@ -522,6 +538,9 @@ fn book_type(format: Format) -> &'static str {
         Format::Epub => "application/epub+zip",
         Format::Fb2 | Format::Fbz => "application/x-fictionbook+xml",
         Format::Pdf => "application/pdf",
+        Format::Mobi | Format::Prc => "application/x-mobipocket-ebook",
+        Format::Azw3 | Format::Azw => "application/vnd.amazon.ebook",
+        Format::Cbz => "application/vnd.comicbook+zip",
     }
 }
 
@@ -538,6 +557,8 @@ fn entry_type(name: &str) -> &'static str {
         Some("png") => "image/png",
         Some("gif") => "image/gif",
         Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        Some("avif") => "image/avif",
         Some("ttf") => "font/ttf",
         Some("otf") => "font/otf",
         Some("woff") => "font/woff",

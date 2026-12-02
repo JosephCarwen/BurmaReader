@@ -1,9 +1,11 @@
 //! Разбор книг: метаданные и обложка.
 
+pub mod cbz;
 pub mod epub;
 pub mod fb2;
 mod fb2_genres;
 pub mod fb2_html;
+pub mod mobi;
 pub mod pdf;
 pub mod xhtml_split;
 mod xml;
@@ -26,9 +28,28 @@ pub enum Format {
     /// FB2 в zip-архиве (.fb2.zip, .fbz).
     Fbz,
     Pdf,
+    /// Mobipocket и Kindle (MOBI 6 и KF8): разбирает один и тот же код, формат — по расширению.
+    Mobi,
+    Azw3,
+    Azw,
+    Prc,
+    /// Комикс: картинки в zip-архиве.
+    Cbz,
 }
 
 impl Format {
+    pub const ALL: [Self; 9] = [
+        Self::Epub,
+        Self::Fb2,
+        Self::Fbz,
+        Self::Pdf,
+        Self::Mobi,
+        Self::Azw3,
+        Self::Azw,
+        Self::Prc,
+        Self::Cbz,
+    ];
+
     /// Код формата в базе.
     pub fn code(self) -> &'static str {
         match self {
@@ -36,18 +57,17 @@ impl Format {
             Self::Fb2 => "FB2",
             Self::Fbz => "FBZ",
             Self::Pdf => "PDF",
+            Self::Mobi => "MOBI",
+            Self::Azw3 => "AZW3",
+            Self::Azw => "AZW",
+            Self::Prc => "PRC",
+            Self::Cbz => "CBZ",
         }
     }
 
     /// Формат по коду в базе.
     pub fn from_code(code: &str) -> Option<Self> {
-        Some(match code {
-            "EPUB" => Self::Epub,
-            "FB2" => Self::Fb2,
-            "FBZ" => Self::Fbz,
-            "PDF" => Self::Pdf,
-            _ => return None,
-        })
+        Self::ALL.into_iter().find(|f| f.code() == code)
     }
 
     /// Расширение файла в библиотеке.
@@ -57,23 +77,29 @@ impl Format {
             Self::Fb2 => "fb2",
             Self::Fbz => "fb2.zip",
             Self::Pdf => "pdf",
+            Self::Mobi => "mobi",
+            Self::Azw3 => "azw3",
+            Self::Azw => "azw",
+            Self::Prc => "prc",
+            Self::Cbz => "cbz",
         }
     }
 
     /// Формат по имени файла.
     pub fn detect(path: &Path) -> Option<Self> {
         let name = path.file_name()?.to_str()?.to_lowercase();
-        if name.ends_with(".epub") {
-            Some(Self::Epub)
-        } else if name.ends_with(".fb2") {
-            Some(Self::Fb2)
-        } else if name.ends_with(".fb2.zip") || name.ends_with(".fbz") {
-            Some(Self::Fbz)
-        } else if name.ends_with(".pdf") {
-            Some(Self::Pdf)
-        } else {
-            None
+        if name.ends_with(".fbz") {
+            return Some(Self::Fbz);
         }
+        Self::ALL
+            .into_iter()
+            .find(|f| name.ends_with(&format!(".{}", f.extension())))
+    }
+
+    /// Страницы, а не текст (PDF, комиксы): скорость чтения — в страницах
+    /// (в SQL library/reading.rs — `format IN ('PDF', 'CBZ')`).
+    pub fn is_paged(self) -> bool {
+        matches!(self, Self::Pdf | Self::Cbz)
     }
 }
 
@@ -113,6 +139,8 @@ pub fn parse(path: &Path, format: Format) -> Result<ParsedBook> {
         Format::Fb2 => fb2::parse_file(path)?,
         Format::Fbz => fb2::parse_zip(path)?,
         Format::Pdf => pdf::parse(path)?,
+        Format::Mobi | Format::Azw3 | Format::Azw | Format::Prc => mobi::parse(path)?,
+        Format::Cbz => cbz::parse(path)?,
     };
     normalize(&mut book.meta, path);
     Ok(book)
@@ -123,9 +151,11 @@ pub fn normalize(meta: &mut BookMeta, path: &Path) {
     meta.title = meta.title.as_deref().and_then(text::non_empty).or_else(|| {
         let name = path.file_name()?.to_string_lossy().into_owned();
         let lower = name.to_lowercase();
-        let stem_len = [".fb2.zip", ".epub", ".fb2", ".fbz", ".pdf"]
+        let stem_len = Format::ALL
             .iter()
-            .find(|ext| lower.ends_with(*ext))
+            .map(|f| format!(".{}", f.extension()))
+            .chain([".fbz".to_string()])
+            .find(|ext| lower.ends_with(ext.as_str()))
             .map_or(name.len(), |ext| name.len() - ext.len());
         text::non_empty(&name[..stem_len].replace('_', " "))
     });
@@ -227,6 +257,15 @@ mod tests {
         assert_eq!(Format::detect(Path::new("b.fb2.zip")), Some(Format::Fbz));
         assert_eq!(Format::detect(Path::new("c.zip")), None);
         assert_eq!(Format::detect(Path::new("d.pdf")), Some(Format::Pdf));
+        assert_eq!(Format::detect(Path::new("e.azw3")), Some(Format::Azw3));
+        assert_eq!(Format::detect(Path::new("e.AZW")), Some(Format::Azw));
+        assert_eq!(Format::detect(Path::new("f.mobi")), Some(Format::Mobi));
+        assert_eq!(Format::detect(Path::new("g.prc")), Some(Format::Prc));
+        assert_eq!(Format::detect(Path::new("h.cbz")), Some(Format::Cbz));
+        assert_eq!(Format::detect(Path::new("x.fbz")), Some(Format::Fbz));
+        for format in Format::ALL {
+            assert_eq!(Format::from_code(format.code()), Some(format));
+        }
     }
 
     #[test]

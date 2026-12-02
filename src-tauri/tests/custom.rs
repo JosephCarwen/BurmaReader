@@ -1,7 +1,6 @@
 //! Свои столбцы: типы, значения, поиск `#имя:`, сортировка, дерево фильтров, справочник.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use burmareader_lib::error::Error;
@@ -13,17 +12,13 @@ use burmareader_lib::library::queries::{self, Sort, SortColumn};
 use burmareader_lib::library::{Library, now};
 use serde_json::{Value, json};
 
+mod common;
+
 struct Quiet;
 
 impl Observer for Quiet {
     fn progress(&mut self, _: &Progress) {}
     fn library_changed(&mut self) {}
-}
-
-fn fixtures() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
 }
 
 struct Fixture {
@@ -42,7 +37,13 @@ fn empty_library() -> Fixture {
 }
 
 fn import_fixtures(f: &Fixture) {
-    let summary = import::run(&f.lib, &[fixtures()], &AtomicBool::new(false), &mut Quiet);
+    let src = common::book_folder(&common::LIBRARY_BOOKS);
+    let summary = import::run(
+        &f.lib,
+        &[src.path().to_path_buf()],
+        &AtomicBool::new(false),
+        &mut Quiet,
+    );
     assert_eq!(summary.progress.added, 7, "{summary:?}");
 }
 

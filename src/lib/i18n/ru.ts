@@ -171,7 +171,7 @@ export const ru = {
   },
 
   import: {
-    filterName: 'Книги (EPUB, FB2, FB2.ZIP, PDF)',
+    filterName: 'Книги (EPUB, FB2, FB2.ZIP, PDF, MOBI, AZW3, PRC, CBZ)',
     scanning: 'Поиск книг…',
     progress: (done: number, total: number) => `Импорт: ${num(done)} из ${num(total)}`,
     cancel: 'Остановить импорт',
@@ -185,7 +185,7 @@ export const ru = {
     reportTitle: 'Не удалось импортировать',
     reportClose: 'Закрыть',
     dropHint: 'Отпустите, чтобы добавить книги',
-    dropFormats: 'EPUB, FB2, FB2.ZIP и PDF — файлы и папки',
+    dropFormats: 'EPUB, FB2, FB2.ZIP, PDF, MOBI, AZW3, PRC и CBZ — файлы и папки',
   },
 
   jobs: {
@@ -568,12 +568,12 @@ export const ru = {
     books: 'Книги',
     finished: (n: number) => `дочитано: ${num(n)}`,
     speed: 'Скорость',
-    pdf: (speed: string) => `PDF: ${speed}`,
+    pdf: (speed: string) => `PDF и комиксы: ${speed}`,
     streak: 'Дней подряд',
     best: (n: number) => `рекорд: ${num(n)}`,
     charsPerMinute: (n: string) => `${n} зн/мин`,
     charsUnit: 'знаков в минуту',
-    pagesUnit: 'страниц PDF в час',
+    pagesUnit: 'страниц PDF и комиксов в час',
     pagesPerHour: (n: string) => `${n} стр/ч`,
     chartByDay: 'Время чтения по дням',
     chartByMonth: 'Время чтения по месяцам',
@@ -777,6 +777,7 @@ export const ru = {
     invalid_book: 'Файл повреждён или это не книга',
     invalid_image: 'Не удалось прочитать обложку',
     unsupported_format: 'Формат не поддерживается',
+    drm: 'Книга защищена DRM: открыть её нельзя',
     calibre_library: 'В этой папке библиотека Calibre. Выберите другую папку: импорт из Calibre появится позже.',
     library_too_new: 'Библиотека создана более новой версией BurmaReader',
     library_unavailable: 'Библиотека недоступна',

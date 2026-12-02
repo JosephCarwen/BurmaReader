@@ -15,6 +15,11 @@ use lopdf::{Document, Object, Stream, StringFormat, dictionary};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
+#[path = "common/mobi_writer.rs"]
+mod mobi_writer;
+
+use mobi_writer::MobiBook;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
@@ -39,6 +44,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     write_pdf(&dir.join("meta.pdf"))?;
     fs::write(dir.join("broken.epub"), b"this is not a zip archive")?;
     write_mrpro(&dir.join("moonreader.mrpro"))?;
+    write_mobi_fixtures(&dir)?;
+    write_cbz(&dir.join("comic.cbz"))?;
     println!("fixtures written to {}", dir.display());
     Ok(())
 }
@@ -187,6 +194,104 @@ fn write_zip(path: &Path, name: &str, data: &[u8]) -> zip::result::ZipResult<()>
         SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
     )?;
     zip.write_all(data)?;
+    zip.finish()?;
+    Ok(())
+}
+
+/// MOBI 6 с EXTH и обложкой; «KF8» (заголовок версии 8, windows-1252, только миниатюра);
+/// книга с DRM; простой текст Palm (TEXtREAd).
+fn write_mobi_fixtures(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let html = "<html><head><guide></guide></head><body><h1>Глава 1</h1><p>Мороз и солнце; день чудесный!</p>\
+                <mbp:pagebreak/><h1>Глава 2</h1><p>Ещё ты дремлешь, друг прелестный.</p><img recindex=\"00002\"/></body></html>";
+    mobi_writer::write(
+        &dir.join("mobi6.mobi"),
+        &MobiBook {
+            title: "Зимнее утро",
+            authors: &["Пушкин, Александр", "Иван Петров & Пётр Иванов"],
+            language: Some("ru"),
+            locale: 25,
+            publisher: Some("Азбука"),
+            description: Some("<p>Стихи &amp; проза.</p><p>Второй абзац.</p>"),
+            isbn: Some("978-5-389-01006-8"),
+            subjects: &["Поэзия", "Классика; Русская"],
+            published: Some("1829-11-03T00:00:00+00:00"),
+            html: html.as_bytes(),
+            images: &[
+                image(ImageFormat::Png, 60, 90),
+                image(ImageFormat::Jpeg, 40, 30),
+            ],
+            cover: Some(0),
+            ..MobiBook::default()
+        },
+    )?;
+    mobi_writer::write(
+        &dir.join("kf8.azw3"),
+        &MobiBook {
+            title: "Café Society",
+            authors: &["Zoë Smith"],
+            locale: 9,
+            html: b"<html><body><p>Caf\xe9.</p></body></html>",
+            images: &[image(ImageFormat::Jpeg, 50, 80)],
+            thumbnail: Some(0),
+            version: 8,
+            encoding: 1252,
+            compress: false,
+            ..MobiBook::default()
+        },
+    )?;
+    mobi_writer::write(
+        &dir.join("drm.mobi"),
+        &MobiBook {
+            title: "Locked",
+            authors: &["Someone"],
+            encryption: 2,
+            ..MobiBook::default()
+        },
+    )?;
+    mobi_writer::write(
+        &dir.join("palmdoc.prc"),
+        &MobiBook {
+            title: "Plain text",
+            kind: b"TEXtREAd",
+            html: b"Plain text, no markup.",
+            ..MobiBook::default()
+        },
+    )?;
+    Ok(())
+}
+
+/// Комикс: страницы с числами в именах (порядок «как у людей»), мусор macOS, ComicInfo.xml
+/// с обложкой на второй странице.
+fn write_cbz(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut zip = ZipWriter::new(File::create(path)?);
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for (name, data) in [
+        ("pages/10.jpg", image(ImageFormat::Jpeg, 30, 45)),
+        ("pages/2.png", image(ImageFormat::Png, 32, 48)),
+        ("pages/1.jpg", image(ImageFormat::Jpeg, 34, 51)),
+        ("__MACOSX/pages/._1.jpg", b"junk".to_vec()),
+    ] {
+        zip.start_file(name, stored)?;
+        zip.write_all(&data)?;
+    }
+    zip.start_file("ComicInfo.xml", deflated)?;
+    zip.write_all(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<ComicInfo>
+  <Title>Ёжик в тумане</Title>
+  <Series>Сказки</Series>
+  <Number>2</Number>
+  <Summary>Ёжик идёт к медвежонку.</Summary>
+  <Year>1975</Year>
+  <Writer>Сергей Козлов</Writer>
+  <Penciller>Франческа Ярбусова</Penciller>
+  <Genre>Сказка, Детям</Genre>
+  <LanguageISO>ru</LanguageISO>
+  <Pages><Page Image="0"/><Page Image="1" Type="FrontCover"/><Page Image="2"/></Pages>
+</ComicInfo>"#
+            .as_bytes(),
+    )?;
     zip.finish()?;
     Ok(())
 }

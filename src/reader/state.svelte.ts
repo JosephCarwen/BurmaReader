@@ -39,7 +39,7 @@ export interface Timings {
   painted?: number;
 }
 
-const FORMATS: readonly BookFormat[] = ['EPUB', 'FB2', 'FBZ', 'PDF'];
+const FORMATS: readonly BookFormat[] = ['EPUB', 'FB2', 'FBZ', 'PDF', 'MOBI', 'AZW3', 'AZW', 'PRC', 'CBZ'];
 
 function refFromUrl(): BookRef {
   const params = new URLSearchParams(location.search);
@@ -150,6 +150,7 @@ class ReaderState {
       this.bookmarks = info.bookmarks;
       this.#saved = info.progress?.position ?? null;
       const book = await openBook(info);
+      if (book.positionPrefix) this.#prefix = book.positionPrefix;
       this.#book = book;
       this.map = new BookMap(book);
       this.session.bookUnits = this.map.total;

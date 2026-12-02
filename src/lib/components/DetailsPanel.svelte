@@ -6,7 +6,7 @@
   import { fmt, t } from '../i18n';
   import { customColumns, formatCustom } from '../state/custom.svelte';
   import { library } from '../state/library.svelte';
-  import { bookRemainingMs, speedText } from '../reading';
+  import { bookRemainingMs, isPaged, speedText } from '../reading';
   import { exact } from '../text';
   import Cover from './Cover.svelte';
 
@@ -122,7 +122,7 @@
         {#if book.reading}
           {@const r = book.reading}
           {@const left = bookRemainingMs(r)}
-          {@const speed = speedText(r.chars, r.pages, r.formatMs, r.format === 'PDF')}
+          {@const speed = speedText(r.chars, r.pages, r.formatMs, isPaged(r.format))}
           <dt>{t.details.reading}</dt>
           <dd>
             {#if r.sessions > 0}

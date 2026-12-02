@@ -23,9 +23,12 @@ export function pagesPerHour(pages: number, ms: number): number | null {
   return ms >= SPEED_MS && pages > 0 ? Math.round(pages / (ms / 3_600_000)) : null;
 }
 
-/** Скорость строкой: знаков в минуту для текста, страниц в час для PDF; null — нечего показать. */
-export function speedText(chars: number, pages: number, ms: number, pdf: boolean): string | null {
-  const rate = pdf ? pagesPerHour(pages, ms) : charsPerMinute(chars, ms);
+/** Страницы, а не текст (PDF, комиксы): скорость в страницах (как Format::is_paged в ядре). */
+export const isPaged = (format: string): boolean => format === 'PDF' || format === 'CBZ';
+
+/** Скорость строкой: знаков в минуту для текста, страниц в час для PDF и комиксов; null — нечего показать. */
+export function speedText(chars: number, pages: number, ms: number, paged: boolean): string | null {
+  const rate = paged ? pagesPerHour(pages, ms) : charsPerMinute(chars, ms);
   if (rate === null) return null;
-  return pdf ? t.stats.pagesPerHour(fmt.number(rate)) : t.stats.charsPerMinute(fmt.number(rate));
+  return paged ? t.stats.pagesPerHour(fmt.number(rate)) : t.stats.charsPerMinute(fmt.number(rate));
 }

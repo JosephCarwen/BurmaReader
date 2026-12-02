@@ -29,7 +29,7 @@ npm run bench:library                # поиск, сортировка, про�
 npm run bench:library -- --jobs      # и массовые операции в фоне (тег всем книгам и его удаление)
 cd src-tauri && cargo run --release --example bench_queries -- ../bench-data/library-10000   # SQL ядра
 
-# Читалка (7 книг: EPUB, FB2, FB2.ZIP, PDF; один раз):
+# Читалка (10 книг: EPUB, FB2, FB2.ZIP, PDF, MOBI, CBZ; один раз):
 cd src-tauri && cargo run --release --example gen_reader_books -- ../bench-data/reader-library
 npm run bench:reader                 # открытие на сохранённой позиции, листание, память
 ```
@@ -75,7 +75,8 @@ Enter — читать, Delete — удалить, Ctrl+A — выделить �
 
 ## Читалка
 Книга открывается кнопкой «Читать», клавишей Enter в списке или щелчком по формату в панели
-подробностей — в своём окне и на том месте, где её закрыли. Форматы: EPUB, FB2, FB2.ZIP, PDF.
+подробностей — в своём окне и на том месте, где её закрыли. Форматы: EPUB, FB2, FB2.ZIP, PDF,
+MOBI, AZW3, AZW, PRC (без DRM) и комиксы CBZ.
 - Листать: ←/→, PageUp/PageDown, пробел (Shift+пробел — назад), колесо мыши, щелчок по левой или правой
   трети страницы; Ctrl+↓ и Ctrl+↑ — следующая и предыдущая глава; Ctrl+Home и Ctrl+End — начало и конец
   книги; Alt+←/→ и боковые кнопки мыши — назад и вперёд по переходам.

@@ -11,7 +11,7 @@
 
   let { request }: { request: ExportRequest } = $props();
 
-  const FORMATS: readonly string[] = ['EPUB', 'FB2', 'FBZ', 'PDF'];
+  const FORMATS: readonly string[] = ['EPUB', 'FB2', 'FBZ', 'PDF', 'MOBI', 'AZW3', 'AZW', 'PRC', 'CBZ'];
   const DEFAULT_TEMPLATE = '{author}/{title}';
   const STORAGE_KEY = 'burma.export';
 

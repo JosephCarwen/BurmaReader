@@ -9,7 +9,12 @@
 //! - «Роман в FB2» — FB2 в windows-1251: 60 глав, обложка, картинки, 120 сносок;
 //! - «Роман в архиве FB2» — то же в FB2.ZIP;
 //! - «Скан книги» — PDF на 400 страниц с картинкой на каждой (~13 МБ, читается кусками);
-//! - «Короткий PDF» — 20 страниц текста (грузится целиком).
+//! - «Короткий PDF» — 20 страниц текста (грузится целиком);
+//! - «Роман в MOBI» — MOBI 6 со сжатием PalmDOC: 40 глав (~2 МБ текста), разрыв страницы
+//!   после каждой главы, оглавление, обложка и иллюстрации;
+//! - «MOBI без разрывов» — MOBI 6 на ~0,9 МБ текста без разрывов страниц: худший случай
+//!   (у mobi.js раздел книги — текст между разрывами);
+//! - «Комикс CBZ» — 30 страниц-картинок 1000×1500.
 //!
 //! Тексты детерминированы: одинаковые при каждом запуске.
 
@@ -27,6 +32,9 @@ use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, ObjectId, Stream, StringFormat, dictionary};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
+
+#[path = "common/mobi_writer.rs"]
+mod mobi_writer;
 
 const WORDS: &[&str] = &[
     "утро",
@@ -660,6 +668,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         false,
         &mut rng,
     )?;
+    let mobi_chapters = chapters(5, 40, 50, 550);
+    write_mobi(
+        &books_dir.join("novel.mobi"),
+        "Роман в MOBI",
+        &mobi_chapters,
+        true,
+        &mut rng,
+    )?;
+    let flat_chapters = chapters(6, 25, 40, 520);
+    write_mobi(
+        &books_dir.join("flat.mobi"),
+        "MOBI без разрывов",
+        &flat_chapters,
+        false,
+        &mut rng,
+    )?;
+    write_cbz(&books_dir.join("comic.cbz"), "Комикс CBZ", 30, &mut rng)?;
     println!(
         "книги записаны в {} за {:.1} с",
         books_dir.display(),
@@ -682,5 +707,104 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         library_dir.display(),
         cache_root.display()
     );
+    Ok(())
+}
+
+/// MOBI 6: титул, оглавление со ссылками filepos, главы (с разрывами страниц или без), обложка
+/// и картинки (img recindex).
+fn write_mobi(
+    path: &Path,
+    title: &str,
+    chapters: &[Chapter],
+    pagebreaks: bool,
+    rng: &mut Rng,
+) -> Result<(), Box<dyn std::error::Error>> {
+    const PLACEHOLDER: &str = "0000000000";
+    let images = vec![
+        jpeg(rng, 600, 900, 85),
+        jpeg(rng, 800, 500, 80),
+        jpeg(rng, 800, 500, 80),
+    ];
+    let brk = if pagebreaks { "<mbp:pagebreak/>" } else { "" };
+    let mut html = format!(
+        "<html><head><guide><reference type=\"toc\" title=\"Оглавление\" filepos={PLACEHOLDER} /></guide></head><body>\
+         <h1 align=\"center\">{}</h1><p align=\"center\">Анна Тестова</p>{brk}",
+        xml(title)
+    );
+    let mut targets = Vec::new();
+    targets.push(html.len());
+    html.push_str("<h2>Оглавление</h2>");
+    for ch in chapters {
+        html.push_str(&format!(
+            "<p><a filepos={PLACEHOLDER}>{}</a></p>",
+            xml(&ch.title)
+        ));
+    }
+    html.push_str(brk);
+    for (i, ch) in chapters.iter().enumerate() {
+        targets.push(html.len());
+        html.push_str(&format!("<h2>{}</h2>", xml(&ch.title)));
+        for (j, p) in ch.paragraphs.iter().enumerate() {
+            html.push_str(&format!("<p>{}</p>", xml(p)));
+            if j == 3 && i % 8 == 0 {
+                html.push_str(&format!(
+                    "<p align=\"center\"><img recindex=\"{:05}\" /></p>",
+                    2 + (i / 8) % 2
+                ));
+            }
+        }
+        html.push_str(brk);
+    }
+    html.push_str("</body></html>");
+    // Ссылки filepos — байтовые смещения: заглушки той же длины заменяются по порядку.
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html.as_str();
+    for target in targets {
+        let at = rest.find(PLACEHOLDER).expect("placeholder");
+        out.push_str(&rest[..at]);
+        out.push_str(&format!("{target:010}"));
+        rest = &rest[at + PLACEHOLDER.len()..];
+    }
+    out.push_str(rest);
+    mobi_writer::write(
+        path,
+        &mobi_writer::MobiBook {
+            title,
+            authors: &["Анна Тестова"],
+            language: Some("ru"),
+            locale: 25,
+            html: out.as_bytes(),
+            images: &images,
+            cover: Some(0),
+            ..mobi_writer::MobiBook::default()
+        },
+    )?;
+    Ok(())
+}
+
+/// Комикс: страницы-картинки с номерами в именах и ComicInfo.xml.
+fn write_cbz(
+    path: &Path,
+    title: &str,
+    pages: usize,
+    rng: &mut Rng,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut zip = ZipWriter::new(BufWriter::new(File::create(path)?));
+    for page in 1..=pages {
+        zip.start_file(
+            format!("{page:03}.jpg"),
+            zip_options(CompressionMethod::Stored),
+        )?;
+        zip.write_all(&jpeg(rng, 1000, 1500, 80))?;
+    }
+    zip.start_file("ComicInfo.xml", zip_options(CompressionMethod::Deflated))?;
+    zip.write_all(
+        format!(
+            "<?xml version=\"1.0\"?><ComicInfo><Title>{}</Title><Writer>Анна Тестова</Writer><PageCount>{pages}</PageCount></ComicInfo>",
+            xml(title)
+        )
+        .as_bytes(),
+    )?;
+    zip.finish()?.flush()?;
     Ok(())
 }

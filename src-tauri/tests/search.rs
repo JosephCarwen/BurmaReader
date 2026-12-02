@@ -1,12 +1,13 @@
 //! Поиск и сортировка на тестовых книгах из tests/fixtures.
 
-use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use burmareader_lib::import::{self, Observer, Progress};
 use burmareader_lib::library::Library;
 use burmareader_lib::library::queries::{self, Sort, SortColumn};
 use burmareader_lib::library::searches::{self, SearchKind};
+
+mod common;
 
 struct Quiet;
 
@@ -24,10 +25,13 @@ fn library() -> Fixture {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let lib = Library::open(root.path(), cache.path()).unwrap();
-    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures");
-    let summary = import::run(&lib, &[fixtures], &AtomicBool::new(false), &mut Quiet);
+    let src = common::book_folder(&common::LIBRARY_BOOKS);
+    let summary = import::run(
+        &lib,
+        &[src.path().to_path_buf()],
+        &AtomicBool::new(false),
+        &mut Quiet,
+    );
     assert_eq!(summary.progress.added, 7, "{summary:?}");
     Fixture {
         lib,

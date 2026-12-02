@@ -177,7 +177,7 @@ pub struct ReaderBook {
     pub format: &'static str,
     /// Размер файла на диске (PDF читается кусками и должен знать его заранее).
     pub size: u64,
-    /// Файлы архива EPUB (для остальных форматов пусто).
+    /// Файлы архива EPUB, у CBZ — страницы по порядку (для остальных форматов пусто).
     pub entries: Vec<ArchiveEntry>,
     /// Большие файлы XHTML книги EPUB, которые читалка берёт частями.
     pub splits: Vec<SplitEntry>,
@@ -203,10 +203,10 @@ pub fn load_reader_book(lib: &Library, id: i64, format: Format) -> Result<Reader
     let file = file.ok_or(Error::NotFound)?;
     let path = lib.book_dir(&file.dir).join(&file.file_name);
     let size = std::fs::metadata(&path)?.len();
-    let entries = if format == Format::Epub {
-        book_files::epub_entries(&path)?
-    } else {
-        Vec::new()
+    let entries = match format {
+        Format::Epub => book_files::epub_entries(&path)?,
+        Format::Cbz => book_files::cbz_pages(&path)?,
+        _ => Vec::new(),
     };
     let splits = if format == Format::Epub {
         book_files::epub_splits(lib, id, &entries)?.entries()

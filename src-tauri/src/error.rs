@@ -23,6 +23,8 @@ pub enum Error {
     InvalidBook(String),
     #[error("unsupported format")]
     UnsupportedFormat,
+    #[error("the book is protected by DRM")]
+    Drm,
     #[error("the folder contains a Calibre library")]
     CalibreLibrary,
     #[error("the library was created by a newer version of BurmaReader")]
@@ -58,6 +60,7 @@ impl Error {
             Self::Zip(_) | Self::Xml(_) | Self::Pdf(_) | Self::InvalidBook(_) => "invalid_book",
             Self::Image(_) => "invalid_image",
             Self::UnsupportedFormat => "unsupported_format",
+            Self::Drm => "drm",
             Self::CalibreLibrary => "calibre_library",
             Self::LibraryTooNew => "library_too_new",
             Self::LibraryUnavailable(_) => "library_unavailable",

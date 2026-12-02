@@ -11,7 +11,17 @@ use crate::error::{Error, Result};
 use crate::formats::Format;
 
 /// Порядок форматов для книги, которую ещё не читали.
-const PREFERRED: [Format; 4] = [Format::Epub, Format::Fb2, Format::Fbz, Format::Pdf];
+const PREFERRED: [Format; 9] = [
+    Format::Epub,
+    Format::Fb2,
+    Format::Fbz,
+    Format::Azw3,
+    Format::Mobi,
+    Format::Azw,
+    Format::Prc,
+    Format::Pdf,
+    Format::Cbz,
+];
 
 const MAX_POSITION: usize = 4096;
 const MAX_LABEL: usize = 200;
@@ -386,9 +396,9 @@ pub fn speed(conn: &Connection, book_id: i64, format: Format, now: i64) -> Resul
     let (all_chars, all_pages, all_ms) = conn
         .prepare_cached(
             "SELECT coalesce(sum(chars), 0), coalesce(sum(pages), 0), coalesce(sum(active_ms), 0)
-             FROM reading_sessions WHERE started_at >= ?1 AND (format = 'PDF') = ?2",
+             FROM reading_sessions WHERE started_at >= ?1 AND (format IN ('PDF', 'CBZ')) = ?2",
         )?
-        .query_row(params![now - YEAR_SECS, format == Format::Pdf], |r| {
+        .query_row(params![now - YEAR_SECS, format.is_paged()], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })?;
     Ok(ReadingSpeed {
@@ -521,10 +531,10 @@ const MAX_BOOKS: i64 = 50;
 pub fn stats(conn: &Connection, from: i64, now: i64) -> Result<ReadingStats> {
     let (sessions, ms, text_chars, text_ms, pdf_pages, pdf_ms, books) = conn.query_row(
         "SELECT count(*), coalesce(sum(active_ms), 0),
-                coalesce(sum(CASE WHEN format <> 'PDF' THEN chars END), 0),
-                coalesce(sum(CASE WHEN format <> 'PDF' THEN active_ms END), 0),
-                coalesce(sum(CASE WHEN format = 'PDF' THEN pages END), 0),
-                coalesce(sum(CASE WHEN format = 'PDF' THEN active_ms END), 0),
+                coalesce(sum(CASE WHEN format NOT IN ('PDF', 'CBZ') THEN chars END), 0),
+                coalesce(sum(CASE WHEN format NOT IN ('PDF', 'CBZ') THEN active_ms END), 0),
+                coalesce(sum(CASE WHEN format IN ('PDF', 'CBZ') THEN pages END), 0),
+                coalesce(sum(CASE WHEN format IN ('PDF', 'CBZ') THEN active_ms END), 0),
                 count(DISTINCT book_id)
          FROM reading_sessions WHERE started_at >= ?1",
         [from],

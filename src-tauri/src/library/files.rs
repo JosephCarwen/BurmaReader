@@ -15,7 +15,17 @@ use crate::error::{Error, Result};
 use crate::formats::{self, Format};
 
 /// В каком порядке файлы книги проверяются на обложку.
-const COVER_SOURCES: [Format; 4] = [Format::Epub, Format::Fbz, Format::Fb2, Format::Pdf];
+const COVER_SOURCES: [Format; 9] = [
+    Format::Epub,
+    Format::Fbz,
+    Format::Fb2,
+    Format::Azw3,
+    Format::Mobi,
+    Format::Azw,
+    Format::Prc,
+    Format::Cbz,
+    Format::Pdf,
+];
 /// Насколько цвет поля может отличаться от цвета угла (по каждому каналу).
 const TRIM_TOLERANCE: u8 = 24;
 const TRIM_JPEG_QUALITY: u8 = 92;

@@ -6,7 +6,7 @@ import { t } from '../i18n';
 import { startUiMonitor } from '../perf';
 import { ui } from './ui.svelte';
 
-const BOOK_EXTENSIONS = ['epub', 'fb2', 'zip', 'fbz', 'pdf'];
+const BOOK_EXTENSIONS = ['epub', 'fb2', 'zip', 'fbz', 'pdf', 'mobi', 'azw3', 'azw', 'prc', 'cbz'];
 
 class ImporterState {
   running = $state(false);

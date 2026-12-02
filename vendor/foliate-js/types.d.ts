@@ -47,6 +47,8 @@ export interface Book {
   destroy?(): void;
   /** BurmaReader: дождаться отрисовки начатых страниц (PDF рисует страницу после загрузки фрейма). */
   rendered?(): Promise<void>;
+  /** BurmaReader: приставка сохраняемых позиций, если CFI зависят не только от файла (MOBI 6). */
+  positionPrefix?: string;
 }
 
 /** Загрузчик файлов архива EPUB. */
