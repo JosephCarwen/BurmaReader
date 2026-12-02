@@ -39,6 +39,7 @@ crossbeam-channel = "0.5"
 uuid = { version = "1", features = ["v4"] }
 trash = "5"
 regex = "1"
+notify = { version = "9.0.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Та же версия, что у wry (WebView2 из Tauri): нужна для уровня памяти WebView2.

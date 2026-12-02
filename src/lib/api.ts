@@ -251,6 +251,15 @@ export interface ImportFinished {
   errors: ImportErrorItem[];
   cancelled: boolean;
   elapsedMs: number;
+  /** Книги из отслеживаемой папки. */
+  watched: boolean;
+}
+
+/** Слежение за папками открытой библиотеки. */
+export interface WatchSettings {
+  folders: string[];
+  /** Уносить добавленные файлы в Корзину. */
+  deleteAdded: boolean;
 }
 
 export interface DeleteResult {
@@ -503,6 +512,12 @@ export const api = {
   setCover: (id: number, path: string) => invoke<number>('set_cover', { id, path }),
   removeCover: (id: number) => invoke<void>('remove_cover', { id }),
   reportUiStats: (stats: UiStats) => invoke<void>('report_ui_stats', { stats }),
+  watchSettings: () => invoke<WatchSettings>('watch_settings'),
+  countWatchFiles: (folder: string) => invoke<number>('count_watch_files', { folder }),
+  addWatchFolder: (folder: string, existing: boolean) =>
+    invoke<WatchSettings>('add_watch_folder', { folder, existing }),
+  removeWatchFolder: (folder: string) => invoke<WatchSettings>('remove_watch_folder', { folder }),
+  setWatchDelete: (enabled: boolean) => invoke<WatchSettings>('set_watch_delete', { enabled }),
   dictionaries: () => invoke<DictionariesInfo>('dictionaries'),
   setDictionariesFolder: (path: string | null) => invoke<DictionariesInfo>('set_dictionaries_folder', { path }),
   rescanDictionaries: () => invoke<DictionariesInfo>('rescan_dictionaries'),

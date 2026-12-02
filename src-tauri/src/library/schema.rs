@@ -19,6 +19,7 @@ const MIGRATIONS: &[Migration] = &[
     migration_8,
     migration_9,
     migration_10,
+    migration_11,
 ];
 
 fn migration_1(tx: &Transaction<'_>) -> Result<()> {
@@ -68,6 +69,11 @@ fn migration_9(tx: &Transaction<'_>) -> Result<()> {
 
 fn migration_10(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(MIGRATION_10)?;
+    Ok(())
+}
+
+fn migration_11(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(MIGRATION_11)?;
     Ok(())
 }
 
@@ -389,6 +395,17 @@ CREATE TABLE book_shelves (
     PRIMARY KEY (book_id, shelf_id)
 ) WITHOUT ROWID;
 CREATE INDEX book_shelves_shelf ON book_shelves(shelf_id);
+";
+
+/// Этап 7: слежение за папками (library/watch.rs). Файлы, которые уже брали из отслеживаемых папок:
+/// путь, размер и время изменения (мс) — изменившийся файл берётся снова.
+const MIGRATION_11: &str = r"
+CREATE TABLE watch_files (
+    path TEXT PRIMARY KEY,
+    size INTEGER NOT NULL,
+    modified INTEGER NOT NULL,
+    seen_at INTEGER NOT NULL
+) WITHOUT ROWID;
 ";
 
 /// Приводит схему к последней версии.

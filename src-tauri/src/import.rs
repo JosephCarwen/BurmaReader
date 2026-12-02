@@ -309,7 +309,7 @@ fn worker_pool() -> std::result::Result<rayon::ThreadPool, rayon::ThreadPoolBuil
 }
 
 #[cfg(windows)]
-fn lower_thread_priority() {
+pub(crate) fn lower_thread_priority() {
     use windows::Win32::System::Threading::{
         GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
     };
@@ -320,4 +320,4 @@ fn lower_thread_priority() {
 }
 
 #[cfg(not(windows))]
-fn lower_thread_priority() {}
+pub(crate) fn lower_thread_priority() {}

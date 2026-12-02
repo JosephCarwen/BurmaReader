@@ -80,7 +80,7 @@ class ImporterState {
       console.info('Отзывчивость интерфейса во время импорта', stats);
       void api.reportUiStats(stats);
     }
-    ui.notify(summary(result));
+    ui.notify(result.watched && !result.cancelled ? t.import.watched(summary(result)) : summary(result));
   }
 }
 

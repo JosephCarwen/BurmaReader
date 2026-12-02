@@ -47,6 +47,9 @@ pub enum Error {
     InvalidRegex(String),
     #[error("no cover")]
     NoCover,
+    /// Папку нельзя отслеживать (код — ключ в t.errors).
+    #[error("the folder cannot be watched: {0}")]
+    WatchFolder(&'static str),
     #[error("{0}")]
     Other(String),
 }
@@ -72,6 +75,7 @@ impl Error {
             Self::LabelTaken => "label_taken",
             Self::InvalidRegex(_) => "invalid_regex",
             Self::NoCover => "no_cover",
+            Self::WatchFolder(code) => code,
             Self::Other(_) => "other",
         }
     }

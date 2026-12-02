@@ -20,6 +20,7 @@ mod protocol;
 pub mod reader;
 mod state;
 pub mod text;
+pub mod watch;
 mod window;
 
 use tauri::Manager;
@@ -102,6 +103,11 @@ pub fn run() {
             dict::service::set_dictionary_enabled,
             dict::service::move_dictionary,
             dict::service::lookup_word,
+            watch::watch_settings,
+            watch::count_watch_files,
+            watch::add_watch_folder,
+            watch::remove_watch_folder,
+            watch::set_watch_delete,
         ])
         .on_window_event(|window, event| {
             memory::on_window_event(window, event);
@@ -116,6 +122,7 @@ pub fn run() {
                 .spawn(move || handle.state::<AppState>().open_startup_library())?;
             window::spawn_show_fallback(app);
             backup::spawn(app.handle().clone())?;
+            watch::spawn(app.handle().clone())?;
             Ok(())
         })
         .run(tauri::generate_context!())

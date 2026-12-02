@@ -40,6 +40,8 @@ pub struct AppState {
     pub import: ImportManager,
     pub jobs: Arc<Jobs>,
     pub dictionaries: crate::dict::service::Service,
+    /// Слежение за папками (crate::watch).
+    pub watch: crate::watch::Service,
 }
 
 /// Задания сообщают о себе событиями окну.
@@ -78,6 +80,7 @@ impl AppState {
             opened: Condvar::new(),
             import: ImportManager::default(),
             jobs: Arc::default(),
+            watch: crate::watch::Service::default(),
         })
     }
 
@@ -148,6 +151,7 @@ impl AppState {
         let lib = Arc::new(Library::open(path, &self.cache_root)?);
         self.update_settings(|s| s.library_path = Some(path.to_path_buf()))?;
         *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Slot::Ready(lib.clone());
+        self.watch.reload();
         Ok(lib)
     }
 
@@ -187,7 +191,12 @@ pub struct FinishedEvent {
     pub job: u64,
     #[serde(flatten)]
     pub summary: Summary,
+    /// Книги из отслеживаемой папки.
+    pub watched: bool,
 }
+
+/// Что сделать после импорта (в потоке импорта, до сообщения о конце).
+type AfterImport = Box<dyn FnOnce(&Library, &Summary) + Send>;
 
 struct EventObserver {
     app: AppHandle,
@@ -220,6 +229,31 @@ impl ImportManager {
 
     /// Запускает импорт в отдельном потоке и сразу возвращает номер задания.
     pub fn start(&self, app: AppHandle, lib: Arc<Library>, paths: Vec<PathBuf>) -> Result<u64> {
+        self.start_with(app, lib, paths, None)
+    }
+
+    /// Импорт новых файлов из отслеживаемой папки (crate::watch::finish — после него).
+    pub fn start_watched(
+        &self,
+        app: AppHandle,
+        lib: Arc<Library>,
+        files: Vec<crate::library::watch::FileStamp>,
+        delete_added: bool,
+    ) -> Result<u64> {
+        let paths = files.iter().map(|f| f.path.clone()).collect();
+        let after: AfterImport = Box::new(move |lib, summary| {
+            crate::watch::finish(lib, &files, summary, delete_added);
+        });
+        self.start_with(app, lib, paths, Some(after))
+    }
+
+    fn start_with(
+        &self,
+        app: AppHandle,
+        lib: Arc<Library>,
+        paths: Vec<PathBuf>,
+        after: Option<AfterImport>,
+    ) -> Result<u64> {
         let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
         if current.is_some() {
             return Err(Error::ImportRunning);
@@ -237,6 +271,10 @@ impl ImportManager {
                     job,
                 };
                 let summary = import::run(&lib, &paths, &cancel, &mut observer);
+                let watched = after.is_some();
+                if let Some(after) = after {
+                    after(&lib, &summary);
+                }
                 // Полнотекстовый индекс сожмёт фоновый поток (crate::backup) в паузе.
                 let _ = lib
                     .connect()
@@ -248,7 +286,14 @@ impl ImportManager {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner) = None;
                 crate::window::on_import_finished(&summary);
-                let _ = app.emit(EVENT_IMPORT_FINISHED, FinishedEvent { job, summary });
+                let _ = app.emit(
+                    EVENT_IMPORT_FINISHED,
+                    FinishedEvent {
+                        job,
+                        summary,
+                        watched,
+                    },
+                );
             });
         if let Err(e) = spawned {
             *self.current.lock().unwrap_or_else(PoisonError::into_inner) = None;

@@ -18,6 +18,7 @@ pub mod search;
 pub mod searches;
 pub mod shelves;
 pub mod sort;
+pub mod watch;
 pub mod write;
 
 use std::path::{Path, PathBuf};

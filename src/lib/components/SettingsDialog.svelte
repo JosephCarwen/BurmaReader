@@ -4,7 +4,15 @@
   import X from '@lucide/svelte/icons/x';
   import { ask, open } from '@tauri-apps/plugin-dialog';
   import { onMount } from 'svelte';
-  import { api, events, type DictionariesInfo, type DictionariesProgress, type DictionaryInfo } from '../api';
+  import {
+    api,
+    events,
+    isApiError,
+    type DictionariesInfo,
+    type DictionariesProgress,
+    type DictionaryInfo,
+    type WatchSettings,
+  } from '../api';
   import { errorText } from '../errors';
   import { fmt, t } from '../i18n';
   import { importer } from '../state/importer.svelte';
@@ -130,6 +138,58 @@
     return parts.join(' · ');
   }
 
+  // --- Слежение за папками ---
+  const watchStrings = t.settings.watch;
+  let watching = $state<WatchSettings | null>(null);
+  /** Выбранная папка, в которой уже есть книги: добавить их сейчас или только новые. */
+  let watchPending = $state<{ folder: string; count: number } | null>(null);
+  let watchError = $state<string | null>(null);
+  /** Считаются книги в выбранной папке. */
+  let watchCounting = $state(false);
+
+  $effect(() => {
+    void library.path;
+    api
+      .watchSettings()
+      .then((settings) => (watching = settings))
+      .catch(() => {});
+  });
+
+  function watchErrorText(err: unknown): string {
+    return isApiError(err) && err.code === 'not_found' ? watchStrings.folderMissing : errorText(err);
+  }
+
+  async function updateWatch(action: () => Promise<WatchSettings>) {
+    try {
+      watching = await action();
+      watchError = null;
+    } catch (err) {
+      watchError = watchErrorText(err);
+    }
+  }
+
+  async function chooseWatchFolder() {
+    const folder = await open({ directory: true, multiple: false, title: watchStrings.choose });
+    if (typeof folder !== 'string') return;
+    watchCounting = true;
+    try {
+      const count = await api.countWatchFiles(folder);
+      watchError = null;
+      if (count > 0) watchPending = { folder, count };
+      else await updateWatch(() => api.addWatchFolder(folder, true));
+    } catch (err) {
+      watchError = watchErrorText(err);
+    } finally {
+      watchCounting = false;
+    }
+  }
+
+  async function addPendingWatch(existing: boolean) {
+    const pending = watchPending;
+    watchPending = null;
+    if (pending) await updateWatch(() => api.addWatchFolder(pending.folder, existing));
+  }
+
   async function applyTemplate() {
     const value = template.trim();
     templateError = checkTemplate(value, templateFields, true);
@@ -212,6 +272,62 @@
           <button type="button" class="link" onclick={() => (template = defaultTemplate)}>{t.settings.templateDefault}</button>
         {/if}
       </p>
+    </fieldset>
+
+    <fieldset>
+      <legend>{watchStrings.title}</legend>
+      {#if watching && watching.folders.length > 0}
+        <ul class="dicts">
+          {#each watching.folders as folder (folder)}
+            <li>
+              <span class="dict-name dict-title" title={folder}>{folder}</span>
+              <button
+                type="button"
+                class="icon-button small"
+                title={watchStrings.remove}
+                aria-label={watchStrings.removeLabel(folder)}
+                onclick={() => updateWatch(() => api.removeWatchFolder(folder))}
+              >
+                <X size={14} />
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if watchPending}
+        <div class="watch-pending">
+          <p class="note" title={watchPending.folder}>{watchStrings.existing(watchPending.count)}</p>
+          <div class="watch-buttons">
+            <button type="button" class="button primary" onclick={() => addPendingWatch(true)}>
+              {watchStrings.importExisting}
+            </button>
+            <button type="button" class="button" onclick={() => addPendingWatch(false)}>{watchStrings.onlyNew}</button>
+            <button type="button" class="button" onclick={() => (watchPending = null)}>{watchStrings.cancel}</button>
+          </div>
+        </div>
+      {:else}
+        <div class="watch-buttons">
+          <button type="button" class="button" disabled={watchCounting} onclick={chooseWatchFolder}>
+            {watchStrings.add}
+          </button>
+          {#if watchCounting}
+            <span class="muted note watch-counting">{watchStrings.counting}</span>
+          {/if}
+        </div>
+      {/if}
+      <label class="watch-delete">
+        <input
+          type="checkbox"
+          checked={watching?.deleteAdded ?? false}
+          disabled={!watching}
+          onchange={(e) => updateWatch(() => api.setWatchDelete(e.currentTarget.checked))}
+        />
+        {watchStrings.deleteAdded}
+      </label>
+      {#if watchError}
+        <p class="note error">{watchError}</p>
+      {/if}
+      <p class="muted note">{watchStrings.hint}</p>
     </fieldset>
 
     <fieldset>
@@ -367,6 +483,8 @@
   }
 
   fieldset {
+    /* Без этого длинный путь в списке расширяет раздел (min-width у fieldset — по содержимому). */
+    min-width: 0;
     margin: 0;
     padding: 12px 16px 14px;
     border: none;
@@ -481,6 +599,30 @@
   .icon-button.small {
     width: 24px;
     height: 24px;
+  }
+
+  .watch-pending,
+  .watch-buttons {
+    clear: both;
+  }
+
+  .watch-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+  }
+
+  .watch-counting {
+    align-self: center;
+    margin-top: 0;
+  }
+
+  .watch-delete {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 10px;
   }
 
   .dict-progress {
