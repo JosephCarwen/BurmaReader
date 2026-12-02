@@ -12,6 +12,17 @@ pub struct Settings {
     pub library_path: Option<PathBuf>,
     /// Размер окна читалки при последнем закрытии.
     pub reader_window: Option<WindowSize>,
+    #[serde(default)]
+    pub dictionaries: DictSettings,
+}
+
+/// Словари: папка, выключенные словари и их порядок (пути словарей относительно папки).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DictSettings {
+    pub folder: Option<PathBuf>,
+    pub disabled: Vec<String>,
+    pub order: Vec<String>,
 }
 
 /// Размер окна в логических пикселях и было ли оно развёрнуто.

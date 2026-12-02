@@ -39,6 +39,7 @@ pub struct AppState {
     opened: Condvar,
     pub import: ImportManager,
     pub jobs: Arc<Jobs>,
+    pub dictionaries: crate::dict::service::Service,
 }
 
 /// Задания сообщают о себе событиями окну.
@@ -70,6 +71,7 @@ impl AppState {
         Ok(Self {
             settings_path,
             settings_lock: Mutex::new(()),
+            dictionaries: crate::dict::service::Service::new(&cache_root),
             cache_root,
             default_library: documents.join(DEFAULT_LIBRARY_NAME),
             slot: Mutex::new(Slot::Opening),

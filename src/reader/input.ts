@@ -112,6 +112,9 @@ export function runAction(action: ZoneAction, combo?: string): boolean {
       if (reader.search.hits.length) reader.search.step(action === 'searchNext' ? 1 : -1);
       else reader.openSearch();
       return true;
+    case 'lookup':
+      reader.lookup();
+      return true;
     case 'autoScroll':
       reader.auto.toggle();
       return true;
@@ -184,7 +187,8 @@ export function onKey(e: KeyboardEvent): void {
   reader.session.input();
   const target = e.target as Element | null;
   if (e.key === 'Escape') {
-    if (reader.popup) reader.closePopup(true);
+    if (reader.dictionary.open) reader.dictionary.close();
+    else if (reader.popup) reader.closePopup(true);
     else if (reader.settingsOpen) reader.settingsOpen = false;
     else if (reader.panel) reader.panel = null;
     else if (reader.auto.active) reader.auto.stop();
@@ -220,6 +224,10 @@ export function onMouseUp(e: MouseEvent): void {
 export function closeOverlays(target: Element | null, onPage: boolean): void {
   reader.session.input();
   let closed = false;
+  if (reader.dictionary.open && !target?.closest?.('.dictionary-card')) {
+    reader.dictionary.close();
+    closed = true;
+  }
   if (reader.popup && !target?.closest?.('.highlight-popup')) {
     reader.closePopup();
     closed = true;

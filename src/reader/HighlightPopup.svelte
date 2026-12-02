@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BookA from '@lucide/svelte/icons/book-a';
   import Copy from '@lucide/svelte/icons/copy';
   import Headphones from '@lucide/svelte/icons/headphones';
   import Highlighter from '@lucide/svelte/icons/highlighter';
@@ -20,6 +21,11 @@
   const highlight = $derived.by(() => {
     const id = popup?.highlight;
     return id == null ? null : (reader.highlights.find((h) => h.id === id) ?? null);
+  });
+  /** Короткий текст (слово, выражение) можно перевести в словаре. */
+  const canLookup = $derived.by(() => {
+    const text = (highlight?.text ?? popup?.selection?.text ?? '').trim();
+    return text.length > 0 && text.length <= 80 && text.split(/\s+/).length <= 5;
   });
   /** Выделенный текст можно сохранить (у PDF — только скопировать). */
   const canSave = $derived(highlight !== null || (popup?.selection?.index ?? null) !== null);
@@ -103,6 +109,11 @@
           <span class="separator"></span>
           <button class="icon-button" title={highlight?.note ? strings.editNote : strings.addNote} aria-label={highlight?.note ? strings.editNote : strings.addNote} onclick={editNote}>
             <NotebookPen size={16} />
+          </button>
+        {/if}
+        {#if canLookup}
+          <button class="icon-button" title={t.reader.dictionary.lookup} aria-label={t.reader.dictionary.lookup} onclick={() => reader.lookup()}>
+            <BookA size={16} />
           </button>
         {/if}
         <button class="icon-button" title={strings.copy} aria-label={strings.copy} onclick={copy}>

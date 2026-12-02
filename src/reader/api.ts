@@ -163,6 +163,29 @@ export function bookUrl(ref: BookRef, entry?: string): string {
   return entry === undefined ? base : `${base}/${entry.split('/').map(encodeURIComponent).join('/')}`;
 }
 
+/** Статья словаря (src-tauri/src/dict). HTML — из чужого файла: показывать только через sanitize(). */
+export interface DictArticle {
+  /** Путь словаря в папке словарей. */
+  dict: string;
+  dictName: string;
+  headword: string;
+  html: string;
+}
+
+export interface Lookup {
+  /** Что искали (без знаков по краям). */
+  query: string;
+  articles: DictArticle[];
+  /** Ничего не нашлось — похожие слова словарей. */
+  suggestions: string[];
+  /** Не нашлась фраза — её слова по отдельности. */
+  words: string[];
+  /** Включённых словарей. */
+  dictionaries: number;
+  /** Идёт индексация словарей. */
+  indexing: boolean;
+}
+
 export const readerApi = {
   book: (ref: BookRef) => invoke<ReaderBook>('reader_book', { ...ref }),
   ready: (look: ReaderLook) => invoke<number>('reader_ready', { look }),
@@ -180,4 +203,6 @@ export const readerApi = {
   saveSession: (ref: BookRef, session: SessionData) => invoke<number>('save_reading_session', { ...ref, session }),
   /** Семейства шрифтов Windows по алфавиту. */
   systemFonts: () => invoke<string[]>('system_fonts'),
+  /** Перевод слова во включённых словарях (с начальными формами). */
+  lookupWord: (query: string) => invoke<Lookup>('lookup_word', { query }),
 };

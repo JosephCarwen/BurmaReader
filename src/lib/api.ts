@@ -356,6 +356,37 @@ export interface UiStats {
   ipcCalls: number;
 }
 
+/** Словарь из папки словарей (src-tauri/src/dict). */
+export interface DictionaryInfo {
+  /** Путь главного файла относительно папки словарей. */
+  path: string;
+  name: string;
+  kind: 'starDict' | 'dsl';
+  /** Языки из заголовка DSL (английские названия: «English», «Russian»). */
+  langFrom: string | null;
+  langTo: string | null;
+  entries: number;
+  enabled: boolean;
+  /** Словарь не прочитался. */
+  error: string | null;
+}
+
+export interface DictionariesProgress {
+  done: number;
+  total: number;
+  /** Словарь, который индексируется сейчас. */
+  name: string;
+}
+
+export interface DictionariesInfo {
+  folder: string | null;
+  dictionaries: DictionaryInfo[];
+  /** Идёт индексация. */
+  progress: DictionariesProgress | null;
+  /** Последняя проверка папки не удалась (not_found — папки нет). */
+  error: ApiError | null;
+}
+
 export const api = {
   libraryInfo: () => invoke<LibraryInfo>('library_info'),
   listBooks: (
@@ -437,12 +468,22 @@ export const api = {
   setCover: (id: number, path: string) => invoke<number>('set_cover', { id, path }),
   removeCover: (id: number) => invoke<void>('remove_cover', { id }),
   reportUiStats: (stats: UiStats) => invoke<void>('report_ui_stats', { stats }),
+  dictionaries: () => invoke<DictionariesInfo>('dictionaries'),
+  setDictionariesFolder: (path: string | null) => invoke<DictionariesInfo>('set_dictionaries_folder', { path }),
+  rescanDictionaries: () => invoke<DictionariesInfo>('rescan_dictionaries'),
+  setDictionaryEnabled: (path: string, enabled: boolean) =>
+    invoke<DictionariesInfo>('set_dictionary_enabled', { path, enabled }),
+  /** Сдвигает словарь в порядке поиска (−1 — выше). */
+  moveDictionary: (path: string, delta: number) => invoke<DictionariesInfo>('move_dictionary', { path, delta }),
   /** Открывает книгу в окне читалки; без формата ядро выберет его само. */
   openReader: (id: number, format: string | null = null) =>
     invoke<void>('open_reader', { id, format, requestedAt: performance.timeOrigin + performance.now() }),
 };
 
 export const events = {
+  /** Идёт индексация словарей (прогресс) или словари изменились (null). */
+  onDictionariesChanged: (cb: (progress: DictionariesProgress | null) => void): Promise<UnlistenFn> =>
+    listen<DictionariesProgress | null>('dictionaries-changed', (e) => cb(e.payload)),
   onLibraryChanged: (cb: () => void): Promise<UnlistenFn> => listen('library-changed', () => cb()),
   onImportProgress: (cb: (p: ImportProgress) => void): Promise<UnlistenFn> =>
     listen<ImportProgress>('import-progress', (e) => cb(e.payload)),

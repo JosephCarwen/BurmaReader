@@ -5,6 +5,7 @@ import * as CFI from '../../vendor/foliate-js/epubcfi.js';
 import '../../vendor/foliate-js/view.js';
 import type { Location, TocItem, View } from '../../vendor/foliate-js/view.js';
 import { errorText } from '../lib/errors';
+import { Dictionary } from './dictionary.svelte';
 import { t } from '../lib/i18n';
 import { isApiError } from '../lib/api';
 import {
@@ -147,9 +148,10 @@ class ReaderState {
   readonly auto: AutoScroll = new AutoScroll(this);
   /** Чтение вслух. */
   readonly speech: ReadAloud = new ReadAloud(this);
-  /** Открыты панель, настройки или панель выделения: автопрокрутка ждёт. */
+  readonly dictionary = new Dictionary();
+  /** Открыты панель, настройки, панель выделения или словарь: автопрокрутка ждёт. */
   get busy(): boolean {
-    return this.panel !== null || this.settingsOpen || this.popup !== null;
+    return this.panel !== null || this.settingsOpen || this.popup !== null || this.dictionary.open;
   }
 
   view: View | null = null;
@@ -394,6 +396,7 @@ class ReaderState {
     this.location = detail;
     // Текст под панелью уехал (листание, прокрутка, новый размер окна); заметку не теряем.
     if (this.popup && !this.popup.editing) this.popup = null;
+    if (this.dictionary.open) this.dictionary.close();
     this.auto.relocated();
     this.speech.relocated(detail);
     this.#track(detail);
@@ -599,6 +602,20 @@ class ReaderState {
     return key !== undefined && !key.startsWith('foliate-search:');
   }
 
+  /**
+   * Карточка словаря у выделенного текста (или у сохранённого выделения под панелью);
+   * без выделения — пустая карточка вверху окна, слово вводят сами.
+   */
+  lookup(): void {
+    const popup = this.popup;
+    const highlight = popup?.highlight != null ? this.highlights.find((h) => h.id === popup.highlight) : undefined;
+    const text = popup?.selection?.text ?? highlight?.text ?? '';
+    const middle = innerWidth / 2;
+    const anchor = popup?.anchor ?? { left: middle, right: middle, top: 48, bottom: 48 };
+    this.closePopup();
+    this.dictionary.show(text, anchor);
+  }
+
   /** Закрывает панель над текстом; clearSelection — и снимает выделение мышью. */
   closePopup(clearSelection = false): void {
     const selection = this.popup?.selection;
@@ -731,6 +748,7 @@ export const reader = new ReaderState();
   search: () => reader.search,
   auto: () => reader.auto,
   speech: () => reader.speech,
+  dictionary: () => reader.dictionary,
   settings: () => settings,
   panel: () => reader.panel,
   flush: () => reader.flush(),

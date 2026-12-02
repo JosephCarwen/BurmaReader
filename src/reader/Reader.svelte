@@ -18,6 +18,7 @@
   import { t } from '../lib/i18n';
   import BookmarkList from './BookmarkList.svelte';
   import HighlightList from './HighlightList.svelte';
+  import DictionaryCard from './DictionaryCard.svelte';
   import HighlightPopup from './HighlightPopup.svelte';
   import AutoScrollBar from './AutoScrollBar.svelte';
   import ReadAloudBar from './ReadAloudBar.svelte';
@@ -291,6 +292,7 @@
       </aside>
     {/if}
     <HighlightPopup />
+    <DictionaryCard />
     <AutoScrollBar />
     <ReadAloudBar />
   </main>

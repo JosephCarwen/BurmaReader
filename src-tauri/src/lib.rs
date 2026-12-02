@@ -6,6 +6,7 @@ pub mod book_files;
 mod commands;
 mod config;
 pub mod covers;
+pub mod dict;
 pub mod error;
 mod fonts;
 pub mod formats;
@@ -92,6 +93,12 @@ pub fn run() {
             reader::update_highlight,
             reader::remove_highlight,
             reader::export_highlights,
+            dict::service::dictionaries,
+            dict::service::set_dictionaries_folder,
+            dict::service::rescan_dictionaries,
+            dict::service::set_dictionary_enabled,
+            dict::service::move_dictionary,
+            dict::service::lookup_word,
         ])
         .on_window_event(|window, event| {
             memory::on_window_event(window, event);

@@ -8,7 +8,7 @@ pub mod fb2_html;
 pub mod mobi;
 pub mod pdf;
 pub mod xhtml_split;
-mod xml;
+pub(crate) mod xml;
 
 use std::path::Path;
 

@@ -15,9 +15,12 @@ use lopdf::{Document, Object, Stream, StringFormat, dictionary};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
+#[path = "common/dict_writer.rs"]
+mod dict_writer;
 #[path = "common/mobi_writer.rs"]
 mod mobi_writer;
 
+use dict_writer::StarEntry;
 use mobi_writer::MobiBook;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -46,6 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     write_mrpro(&dir.join("moonreader.mrpro"))?;
     write_mobi_fixtures(&dir)?;
     write_cbz(&dir.join("comic.cbz"))?;
+    write_dictionaries(&dir.join("dict"))?;
     println!("fixtures written to {}", dir.display());
     Ok(())
 }
@@ -571,5 +575,121 @@ fn write_pdf(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     });
     doc.trailer.set("Info", info_id);
     doc.save(path)?;
+    Ok(())
+}
+
+/// Словари: StarDict (HTML в dictzip с кусками по 64 байта, синонимы), StarDict с XDXF,
+/// DSL в UTF-16LE, DSL в UTF-8 в обычном gzip во вложенной папке, сокращения (_abrv — не словарь)
+/// и испорченный StarDict без .idx.
+fn write_dictionaries(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    if dir.exists() {
+        fs::remove_dir_all(dir)?;
+    }
+    fs::create_dir_all(dir)?;
+    let study = "<b>study</b> <i>n.</i> 1) изучение, исследование; 2) научные занятия; \
+                 3) кабинет; <i>v.</i> изучать, исследовать, учиться, заниматься";
+    dict_writer::write_stardict(
+        dir,
+        "en-ru",
+        "Test English-Russian",
+        "h",
+        vec![
+            StarEntry::new("book", "<b>книга</b>; <i>v.</i> заказывать"),
+            StarEntry::new("color", "цвет").with_synonyms(&["colour"]),
+            StarEntry::new("go", "идти, ходить"),
+            StarEntry::new("look after", "присматривать, заботиться"),
+            StarEntry::new("study", study),
+            StarEntry::new("child", "ребёнок"),
+            StarEntry::new("London", "Лондон"),
+            StarEntry::new("test", "StarDict: тест"),
+        ],
+        Some(64),
+    )?;
+    dict_writer::write_stardict(
+        &dir.join("xdxf"),
+        "cats",
+        "Test XDXF",
+        "x",
+        vec![
+            StarEntry::new(
+                "cat",
+                "<k>cat</k> <tr>kæt</tr> <dtrn>кошка</dtrn>, см. <kref>dog</kref>",
+            ),
+            StarEntry::new("dog", "<k>dog</k> <dtrn>собака</dtrn>"),
+        ],
+        None,
+    )?;
+    let ru_en = "#NAME\t\"Тестовый русско-английский\"
+#INDEX_LANGUAGE\t\"Russian\"
+#CONTENTS_LANGUAGE\t\"English\"
+{{Комментарий в начале файла}}
+
+книга
+\t[m1][trn]book[/trn][/m]
+\t[m2][ex][lang id=1049]~ рекордов[/lang] — record book[/ex][/m]
+\t[m1]см. [ref]том[/ref][/m]
+
+читать
+\t[m1][trn]read[/trn][/m]
+\t@ читать вслух
+\t[m1][trn]read aloud[/trn][/m]
+\t@
+
+учиться
+\t[m1][trn]study, learn[/trn][/m]
+
+день
+\t[m1][trn]day[/trn][/m]
+
+красный
+\t[m1][c red]red[/c][/m]
+
+время
+\t[m1][trn]time[/trn] {{устар.}}[/m]
+
+ёлка
+\t[m1][trn]fir tree[/trn][/m]
+
+абзац(ы)
+\t[m1][trn]paragraph[/trn][/m]
+
+том
+томик{ (уменьш.)}
+\t[m1][trn]volume[/trn] [p]м.[/p][/m]
+";
+    fs::write(
+        dir.join("ru-en.dsl"),
+        dict_writer::utf16le(&ru_en.replace('\n', "\r\n")),
+    )?;
+    fs::write(
+        dir.join("ru-en_abrv.dsl"),
+        dict_writer::utf16le("#NAME\t\"Сокращения\"\r\n\r\nм.\r\n\tмужской род\r\n"),
+    )?;
+    let de_ru = "#NAME \"Testwörterbuch\"
+#INDEX_LANGUAGE \"German\"
+#CONTENTS_LANGUAGE \"Russian\"
+
+Haus
+\t[m1][trn]дом[/trn][/m]
+
+gehen{ (ging, gegangen)}
+\t[m1][trn]идти[/trn][/m]
+
+Auto(s)
+\t[m1][trn]машина[/trn][/m]
+
+test
+\t[m1]DSL: тест[/m]
+";
+    fs::create_dir_all(dir.join("sub"))?;
+    fs::write(
+        dir.join("sub").join("de-ru.dsl.dz"),
+        dict_writer::gzip(de_ru.as_bytes())?,
+    )?;
+    fs::create_dir_all(dir.join("broken"))?;
+    fs::write(
+        dir.join("broken").join("broken.ifo"),
+        "StarDict's dict ifo file\nversion=2.4.2\nbookname=Broken\nwordcount=1\n",
+    )?;
     Ok(())
 }

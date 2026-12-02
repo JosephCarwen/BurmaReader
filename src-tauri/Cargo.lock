@@ -255,6 +255,7 @@ dependencies = [
  "crossbeam-channel",
  "encoding_rs",
  "fast_image_resize",
+ "flate2",
  "image",
  "lopdf",
  "quick-xml",

@@ -414,6 +414,11 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
                 .any(|label| is_reader(label) && label != window.label());
             if !others {
                 book_files::clear_caches();
+                window
+                    .app_handle()
+                    .state::<AppState>()
+                    .dictionaries
+                    .release();
             }
         }
         _ => {}
