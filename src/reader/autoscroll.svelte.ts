@@ -4,6 +4,7 @@
  * Esc — стоп; пока открыты панель, настройки или панель выделения, текст стоит. Засчитывается как
  * чтение: relocate при прокрутке и листание через turnPage.
  */
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { Location, View } from '../../vendor/foliate-js/view.js';
 import { settings } from './settings.svelte';
 
@@ -71,10 +72,17 @@ export class AutoScroll {
 
   constructor(host: Host) {
     this.#host = host;
-    // Окно спрятали — пауза: продолжит сам читатель.
+    // Окно спрятали или свернули — пауза: продолжит сам читатель. Свёрнутое окно WebView2 скрытым
+    // не считает (visibilityState остаётся 'visible', кадры идут), поэтому о сворачивании спрашиваем окно.
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') this.pause();
     });
+    const win = getCurrentWindow();
+    win
+      .onResized(async () => {
+        if (this.active && !this.paused && (await win.isMinimized())) this.pause();
+      })
+      .catch(() => {});
   }
 
   toggle(): void {
