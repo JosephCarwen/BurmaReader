@@ -1177,7 +1177,49 @@ class KF8 {
     // NOTE: there doesn't seem to be a way to access text randomly?
     // how to know the decompressed size of the records without decompressing?
     // 4096 is just the maximum size
+    // BurmaReader: записи текста распаковываются по одной и запоминаются; раздел берётся из своих
+    // записей (было: все записи от начала или конца книги с копированием всего накопленного на
+    // каждую запись — раздел из середины «Войны и мира» грузился ~150 мс). Так можно, если все
+    // записи, кроме последней, ровно по recordSize байтов: сходится длина текста по таблице FDST.
+    // Иначе — прежний способ.
+    #textRecords = new Map()
+    #direct
+    async #textRecord(index) {
+        let data = this.#textRecords.get(index)
+        if (!data) {
+            data = await this.mobi.loadText(index)
+            this.#textRecords.set(index, data)
+        }
+        return data
+    }
+    async #canLoadDirectly() {
+        if (this.#direct === undefined) {
+            const { numTextRecords: count, recordSize: size } = this.mobi.headers.palmdoc
+            let direct = false
+            if (this.#fullRawLength != null && count > 0 && size > 0) {
+                const last = await this.#textRecord(count - 1)
+                direct = (count - 1) * size + last.length === this.#fullRawLength
+            }
+            this.#direct = direct
+        }
+        return this.#direct
+    }
     async loadRaw(start, end) {
+        if (end <= start) return new Uint8Array()
+        if (await this.#canLoadDirectly()) {
+            const size = this.mobi.headers.palmdoc.recordSize
+            const first = Math.floor(start / size)
+            const last = Math.min(Math.floor((end - 1) / size),
+                this.mobi.headers.palmdoc.numTextRecords - 1)
+            const parts = []
+            for (let i = first; i <= last; i++) parts.push(await this.#textRecord(i))
+            const joined = new Uint8Array(parts.reduce((n, part) => n + part.length, 0))
+            parts.reduce((n, part) => (joined.set(part, n), n + part.length), 0)
+            return joined.slice(start - first * size, end - first * size)
+        }
+        return this.#loadRawSequential(start, end)
+    }
+    async #loadRawSequential(start, end) {
         // here we load either from the front or back until we have reached the
         // required offsets; at worst you'd have to load half the book at once
         const distanceHead = end - this.#rawHead.length
