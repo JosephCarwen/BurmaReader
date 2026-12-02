@@ -1,5 +1,5 @@
-//! Справочники: авторы, серии, теги и издатели — переименование (с объединением, если такое
-//! имя уже есть), удаление из всех книг и ключ сортировки автора.
+//! Справочники: авторы, серии, теги, издатели и полки — переименование (с объединением, если такое
+//! имя уже есть), удаление из всех книг (полка удаляется совсем) и ключ сортировки автора.
 
 use rusqlite::{
     Connection, OptionalExtension, Transaction, TransactionBehavior, params, params_from_iter,
@@ -19,6 +19,7 @@ pub enum Category {
     Series,
     Tags,
     Publishers,
+    Shelves,
     Custom(i64),
 }
 
@@ -31,6 +32,7 @@ impl<'de> Deserialize<'de> for Category {
             Series,
             Tags,
             Publishers,
+            Shelves,
         }
         #[derive(Deserialize)]
         #[serde(untagged)]
@@ -44,6 +46,7 @@ impl<'de> Deserialize<'de> for Category {
             Repr::Named(Named::Series) => Self::Series,
             Repr::Named(Named::Tags) => Self::Tags,
             Repr::Named(Named::Publishers) => Self::Publishers,
+            Repr::Named(Named::Shelves) => Self::Shelves,
         })
     }
 }
@@ -78,6 +81,11 @@ pub fn items(conn: &Connection, category: Category) -> Result<Vec<CatalogItem>> 
         Category::Publishers => (
             "SELECT min(publisher), NULL, count(*) FROM books WHERE publisher_key IS NOT NULL
              GROUP BY publisher_key ORDER BY publisher_key",
+            None,
+        ),
+        Category::Shelves => (
+            "SELECT sh.name, NULL, count(bs.book_id) FROM shelves sh
+             LEFT JOIN book_shelves bs ON bs.shelf_id = sh.id GROUP BY sh.id ORDER BY sh.sort",
             None,
         ),
         Category::Custom(id) => (
@@ -143,6 +151,7 @@ pub fn rename(
         Category::Series => rename_series(&tx, from, &to)?,
         Category::Tags => rename_tag(&tx, from, &to)?,
         Category::Publishers => rename_publisher(&tx, from, &to)?,
+        Category::Shelves => rename_shelf(&tx, from, &to)?,
         Category::Custom(id) => rename_custom(&tx, id, from, &to)?,
     };
     for &id in &books {
@@ -172,7 +181,7 @@ fn moves_folders(lib: &Library, category: Category) -> bool {
         Category::Authors => true,
         Category::Series => template.uses("series") || template.uses("series_index"),
         Category::Publishers => template.uses("publisher"),
-        Category::Tags | Category::Custom(_) => false,
+        Category::Tags | Category::Shelves | Category::Custom(_) => false,
     }
 }
 
@@ -270,6 +279,48 @@ fn rename_tag(tx: &Transaction<'_>, from: &str, to: &str) -> Result<(Vec<i64>, b
     }
     tx.execute(
         "UPDATE tags SET name = ?1, sort = ?2 WHERE id = ?3",
+        params![to, sort::fold(to), source],
+    )?;
+    Ok((books, false))
+}
+
+fn rename_shelf(tx: &Transaction<'_>, from: &str, to: &str) -> Result<(Vec<i64>, bool)> {
+    let source = id_of(
+        tx,
+        "SELECT id FROM shelves WHERE sort = ?1",
+        &sort::fold(from),
+    )?;
+    let books = ids(
+        tx,
+        "SELECT book_id FROM book_shelves WHERE shelf_id = ?1",
+        source,
+    )?;
+    let target: Option<i64> = tx
+        .prepare_cached("SELECT id FROM shelves WHERE sort = ?1 AND id <> ?2")?
+        .query_row(params![sort::fold(to), source], |r| r.get(0))
+        .optional()?;
+    if let Some(target) = target {
+        // Книга уже на обеих полках — остаётся одна (с более ранним временем).
+        tx.execute(
+            "UPDATE book_shelves SET added_at = min(added_at,
+                 (SELECT o.added_at FROM book_shelves o WHERE o.book_id = book_shelves.book_id AND o.shelf_id = ?1))
+             WHERE shelf_id = ?2 AND book_id IN (SELECT book_id FROM book_shelves WHERE shelf_id = ?1)",
+            params![source, target],
+        )?;
+        tx.execute(
+            "DELETE FROM book_shelves WHERE shelf_id = ?1
+               AND book_id IN (SELECT book_id FROM book_shelves WHERE shelf_id = ?2)",
+            params![source, target],
+        )?;
+        tx.execute(
+            "UPDATE book_shelves SET shelf_id = ?1 WHERE shelf_id = ?2",
+            params![target, source],
+        )?;
+        tx.execute("DELETE FROM shelves WHERE id = ?1", [source])?;
+        return Ok((books, true));
+    }
+    tx.execute(
+        "UPDATE shelves SET name = ?1, sort = ?2 WHERE id = ?3",
         params![to, sort::fold(to), source],
     )?;
     Ok((books, false))
@@ -401,6 +452,21 @@ pub fn remove(
             )?;
             let books = ids(&tx, "SELECT book_id FROM book_tags WHERE tag_id = ?1", id)?;
             tx.execute("DELETE FROM book_tags WHERE tag_id = ?1", [id])?;
+            books
+        }
+        // Полка удаляется совсем (книги остаются).
+        Category::Shelves => {
+            let id = id_of(
+                &tx,
+                "SELECT id FROM shelves WHERE sort = ?1",
+                &sort::fold(name),
+            )?;
+            let books = ids(
+                &tx,
+                "SELECT book_id FROM book_shelves WHERE shelf_id = ?1",
+                id,
+            )?;
+            tx.execute("DELETE FROM shelves WHERE id = ?1", [id])?;
             books
         }
         Category::Custom(column_id) => {

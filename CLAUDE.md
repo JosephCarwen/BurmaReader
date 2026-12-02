@@ -311,3 +311,11 @@ Calibre умеет всё, но жутко тормозит: долгий зап
   журнала на WAL получает «database is locked», не дожидаясь busy_timeout.
 - Проверки интерфейса, которые задают папку словарей, меняют settings.json пользователя (он общий у dev
   и release): перед ними сохранить копию settings.json и вернуть её после.
+- Статус чтения и полки — library/shelves.rs (миграция 10): `books.read_status` (0 — нет, 1 «Хочу»,
+  2 «Читаю», 3 «Прочитано»; индекс (read_status, sort_title)) и `read_status_at`; полки — shelves и
+  book_shelves, ключ сортировки `books.shelves_sort` обновляет `derived::refresh`. Пустые полки
+  `remove_orphans` не трогает: полку удаляет справочник (`Category::Shelves`). Сам статус меняет
+  `reading::save_session_and_status` только в момент перехода порога (30 с чтения — «Читаю», FINISHED
+  листанием — «Прочитано»), иначе отмена читателя перебивалась бы следующим сохранением сессии;
+  «Прочитано» читалка показывает с отменой (src/reader/status.svelte.ts). Меню книги (BookMenu.svelte)
+  отмечает статус и полки, общие для выделенных книг, по команде `book_marks`.

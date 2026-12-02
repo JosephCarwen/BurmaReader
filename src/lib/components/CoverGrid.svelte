@@ -89,6 +89,7 @@
           Math.floor(index / perRow) * ROW_STEP}px)"
         onmousedown={(e) => onCardMouseDown(e, index)}
         ondblclick={actions.read}
+        oncontextmenu={(e) => void actions.bookMenu(e, index, row)}
       >
         {#if row}
           <Cover id={row.id} version={row.cover} title={row.title} author={row.authors} />

@@ -22,10 +22,11 @@ use crate::formats::Format;
 use crate::formats::fb2_html::Manifest;
 use crate::library::reading::{
     self, Bookmark, Highlight, HighlightChanges, NewBookmark, NewHighlight, Progress, ReadingSpeed,
-    SessionData,
+    SavedSession, SessionData,
 };
+use crate::library::shelves::{self, ReadStatus};
 use crate::library::{Library, now};
-use crate::state::AppState;
+use crate::state::{AppState, EVENT_LIBRARY_CHANGED};
 
 const LABEL_PREFIX: &str = "reader-";
 const MAIN_WINDOW: &str = "main";
@@ -272,7 +273,8 @@ pub async fn save_reading_progress(
 /// Событие главному окну: чтение книги изменилось (панель подробностей перечитывает его).
 pub const EVENT_READING_CHANGED: &str = "reading-changed";
 
-/// Сохраняет сессию чтения (новую или продолжение); возвращает её номер.
+/// Сохраняет сессию чтения (новую или продолжение); возвращает её номер и смену статуса чтения
+/// (читалка показывает «Отмечена как прочитанная» с отменой).
 #[tauri::command]
 pub async fn save_reading_session(
     app: AppHandle,
@@ -281,13 +283,35 @@ pub async fn save_reading_session(
     id: i64,
     format: String,
     session: SessionData,
-) -> Result<i64> {
+) -> Result<SavedSession> {
     let lib = library_for(&state, &library)?;
     let format = parse_format(&format)?;
     let saved =
-        blocking(move || reading::save_session(&lib.connect()?, id, format, &session)).await?;
+        blocking(move || reading::save_session_and_status(&lib.connect()?, id, format, &session))
+            .await?;
+    if saved.status.is_some() {
+        let _ = app.emit_to(MAIN_WINDOW, EVENT_LIBRARY_CHANGED, ());
+    }
     let _ = app.emit_to(MAIN_WINDOW, EVENT_READING_CHANGED, id);
     Ok(saved)
+}
+
+/// Статус чтения книги из читалки (отмена автоматической смены).
+#[tauri::command]
+pub async fn set_reading_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    library: String,
+    id: i64,
+    status: ReadStatus,
+) -> Result<()> {
+    let lib = library_for(&state, &library)?;
+    let changed = blocking(move || shelves::set_status(&lib.connect()?, id, status, now())).await?;
+    if changed {
+        let _ = app.emit_to(MAIN_WINDOW, EVENT_LIBRARY_CHANGED, ());
+        let _ = app.emit_to(MAIN_WINDOW, EVENT_READING_CHANGED, id);
+    }
+    Ok(())
 }
 
 #[tauri::command]

@@ -24,6 +24,9 @@ export interface BookRow {
   language: string | null;
   /** Версия обложки или null. */
   cover: number | null;
+  status: ReadStatus;
+  /** Полки через запятую. */
+  shelves: string;
   /** Свои столбцы: имя для поиска → значение (пустых нет; у длинного текста — начало). */
   custom?: Record<string, string | number>;
 }
@@ -63,6 +66,10 @@ export interface BookDetails {
   addedAt: number;
   cover: number | null;
   path: string;
+  status: ReadStatus;
+  /** Когда поставлен статус (секунды Unix). */
+  statusAt: number | null;
+  shelves: string[];
   /** Свои столбцы: имя для поиска → значение (у тегов — список). */
   custom: Record<string, string | number | string[]>;
   /** Чтение книги; null — не читали. */
@@ -119,14 +126,33 @@ export interface ReadingStats {
   moreBooks: number;
 }
 
-export type BuiltinFilterKey = 'authors' | 'series' | 'tags' | 'publishers' | 'formats' | 'rating' | 'saved';
+export type BuiltinFilterKey =
+  | 'authors'
+  | 'series'
+  | 'tags'
+  | 'publishers'
+  | 'formats'
+  | 'rating'
+  | 'status'
+  | 'shelves'
+  | 'saved';
 /** Категория дерева фильтров; `#имя` — свой столбец. */
 export type FilterKey = BuiltinFilterKey | `#${string}`;
 
 /** Справочник в интерфейсе: встроенный или свой столбец со значениями (`#имя`). */
-export type CatalogKey = 'authors' | 'series' | 'tags' | 'publishers' | `#${string}`;
+export type CatalogKey = 'authors' | 'series' | 'tags' | 'publishers' | 'shelves' | `#${string}`;
 /** Справочник для ядра: свой столбец — по id. */
-export type CatalogCategory = 'authors' | 'series' | 'tags' | 'publishers' | { custom: number };
+export type CatalogCategory = 'authors' | 'series' | 'tags' | 'publishers' | 'shelves' | { custom: number };
+
+/** Статус чтения книги (library/shelves.rs). */
+export type ReadStatus = 'none' | 'want' | 'reading' | 'read';
+export const READ_STATUSES: readonly ReadStatus[] = ['none', 'want', 'reading', 'read'];
+
+/** Статусы и полки выделенных книг: сколько книг с каждым статусом и на каждой полке. */
+export interface BookMarks {
+  statuses: [ReadStatus, number][];
+  shelves: [string, number][];
+}
 
 export type ColumnKind = 'text' | 'tags' | 'enum' | 'comments' | 'int' | 'float' | 'rating' | 'date' | 'bool';
 
@@ -245,6 +271,9 @@ export interface BookChanges {
   published?: string | null;
   isbn?: string | null;
   description?: string | null;
+  status?: ReadStatus;
+  /** Полки книги — ровно эти. */
+  shelves?: string[];
   /** Свои столбцы: id → значение. */
   custom?: Record<number, CustomValue>;
 }
@@ -260,6 +289,9 @@ export interface BulkChanges {
   removeTags?: string[];
   publisher?: string | null;
   language?: string | null;
+  status?: ReadStatus;
+  addShelves?: string[];
+  removeShelves?: string[];
   /** Свои столбцы: id → значение для всех книг. */
   custom?: Record<number, CustomValue>;
 }
@@ -422,6 +454,9 @@ export const api = {
   removeCatalogItem: (category: CatalogCategory, name: string) =>
     invoke<number>('remove_catalog_item', { category, name }),
   setAuthorSort: (name: string, sort: string) => invoke<number>('set_author_sort', { name, sort }),
+  /** Новая полка; возвращает имя, как оно записано (такая уже есть — её имя). */
+  createShelf: (name: string) => invoke<string>('create_shelf', { name }),
+  bookMarks: (ids: number[]) => invoke<BookMarks>('book_marks', { ids }),
   customColumns: () => invoke<CustomColumn[]>('custom_columns'),
   createCustomColumn: (def: CustomColumnDef) => invoke<CustomColumn>('create_custom_column', { def }),
   updateCustomColumn: (id: number, name: string, values: string[]) =>

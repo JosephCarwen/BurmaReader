@@ -84,6 +84,10 @@
         return fmt.published(book.published);
       case 'language':
         return fmt.language(book.language);
+      case 'status':
+        return book.status === 'none' ? '' : t.readStatus[book.status];
+      case 'shelves':
+        return book.shelves;
     }
   }
 
@@ -275,6 +279,7 @@
         style:transform="translateY({index * ROW_HEIGHT}px)"
         onmousedown={(e) => onRowMouseDown(e, index)}
         ondblclick={actions.read}
+        oncontextmenu={(e) => void actions.bookMenu(e, index, row)}
       >
         {#if row}
           {#each columns as col (col.key)}

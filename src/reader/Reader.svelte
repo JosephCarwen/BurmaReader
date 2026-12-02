@@ -22,6 +22,7 @@
   import HighlightPopup from './HighlightPopup.svelte';
   import AutoScrollBar from './AutoScrollBar.svelte';
   import ReadAloudBar from './ReadAloudBar.svelte';
+  import StatusNotice from './StatusNotice.svelte';
   import { attachDocument, closeOverlays, onKey, onMouseUp, onViewClick, onWheel, togglePanel, withKey } from './input';
   import { readerApi } from './api';
   import ReaderSettings from './ReaderSettings.svelte';
@@ -295,6 +296,7 @@
     <DictionaryCard />
     <AutoScrollBar />
     <ReadAloudBar />
+    <StatusNotice />
   </main>
 
   <footer class="bar bottom">

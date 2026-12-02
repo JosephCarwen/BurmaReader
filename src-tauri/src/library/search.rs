@@ -12,12 +12,15 @@
 //! - условия без связки должны выполняться одновременно; `or` — любое из них, `and` — все,
 //!   `not` — исключить; скобки группируют: `(tag:фэнтези or tag:сказки) -rating:0`
 //!   (`and` связывает сильнее `or`, как в Calibre);
+//! - `status:read` (`reading`, `want`, `none`; по-русски — `статус:прочитано`, `читаю`, `хочу`, `нет`),
+//!   `status:true` — любой статус; `shelf:имя` — полка (подстрока или `=` точно);
 //! - `search:имя` — сохранённый поиск (подставляется его запрос);
 //! - поля можно писать по-русски: `автор:`, `тег:`, `поиск:`…
 
 use rusqlite::types::Value;
 
 use super::custom::{self, CustomColumn};
+use super::shelves::{self, StatusFilter};
 use super::sort::fold;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +66,10 @@ pub enum Term {
     Language(String),
     /// Цифры ISBN (подстрока).
     Isbn(String),
+    /// Статус чтения.
+    Status(StatusFilter),
+    /// Полка.
+    Shelf(Match),
     /// Сохранённый поиск по имени (приведённому через fold).
     Saved(String),
     /// Свой столбец: имя для поиска и значение как есть (его разбирает custom::condition).
@@ -100,6 +107,8 @@ enum Field {
     Custom,
     Duplicate,
     Id,
+    Status,
+    Shelf,
 }
 
 fn field(name: &str) -> Option<Field> {
@@ -120,6 +129,8 @@ fn field(name: &str) -> Option<Field> {
         "language" | "lang" | "язык" => Field::Language,
         "isbn" => Field::Isbn,
         "id" => Field::Id,
+        "status" | "статус" => Field::Status,
+        "shelf" | "shelves" | "полка" | "полки" => Field::Shelf,
         "search" | "поиск" => Field::Saved,
         "duplicate" | "duplicates" | "дубли" | "дубль" | "дубликат" | "дубликаты" => {
             Field::Duplicate
@@ -364,6 +375,8 @@ fn make_term(f: Field, name: &str, raw: &str) -> Option<Term> {
         Field::Series => Term::Series(name_match()),
         Field::Tag => Term::Tag(name_match()),
         Field::Format => Term::Format(format_code(value)),
+        Field::Status => Term::Status(shelves::parse_status(value)?),
+        Field::Shelf => Term::Shelf(name_match()),
         Field::Id => {
             let mut ids: Vec<i64> = value
                 .split([',', ';', '|'])
@@ -729,6 +742,19 @@ fn condition(term: &Term, negated: bool, params: &mut Vec<Value>) -> String {
                    (SELECT {key} FROM books GROUP BY {key} HAVING count(*) > 1)"
             ))
         }
+        Term::Status(StatusFilter::Any) => {
+            books("SELECT sb.id FROM books sb WHERE sb.read_status > 0")
+        }
+        Term::Status(StatusFilter::Is(status)) => {
+            params.push(Value::Integer(status.code()));
+            books("SELECT sb.id FROM books sb WHERE sb.read_status = ?")
+        }
+        Term::Shelf(m) => {
+            let c = name_condition("sh.sort", m, params);
+            books(&format!(
+                "SELECT bs.book_id FROM book_shelves bs WHERE bs.shelf_id IN (SELECT sh.id FROM shelves sh WHERE {c})"
+            ))
+        }
         // Числа уже разобраны: в запрос вставляются как есть.
         Term::Ids(ids) => books(&ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")),
         Term::Isbn(digits) => {
@@ -845,6 +871,27 @@ mod tests {
         assert_eq!(parse("id:abc"), None);
         let f = filter("id:2,1");
         assert_eq!(f.conditions, vec!["+b.id IN (1,2)".to_string()]);
+    }
+
+    #[test]
+    fn status_and_shelves() {
+        use super::shelves::ReadStatus;
+        assert_eq!(
+            parse("статус:прочитано -shelf:\"=Отпуск\""),
+            Some(Expr::And(vec![
+                term(false, Term::Status(StatusFilter::Is(ReadStatus::Read))),
+                term(true, Term::Shelf(Match::Exact("отпуск".into()))),
+            ]))
+        );
+        assert_eq!(parse("status:скоро"), None);
+        let f = filter("status:true полка:море");
+        assert_eq!(f.conditions.len(), 2);
+        assert!(
+            f.conditions[0].contains("read_status > 0"),
+            "{}",
+            f.conditions[0]
+        );
+        assert_eq!(f.params, vec![Value::Text("%море%".into())]);
     }
 
     #[test]

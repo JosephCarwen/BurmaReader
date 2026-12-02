@@ -26,7 +26,7 @@ pub struct Merged {
 }
 
 /// Объединяет `others` в `target`. Метаданные книги `target` остаются, пустые поля берутся у
-/// остальных по порядку; теги объединяются.
+/// остальных по порядку; теги и полки объединяются, статус чтения — самый дальний («Прочитано»).
 pub fn merge_books(
     conn: &mut Connection,
     lib: &Library,
@@ -54,6 +54,8 @@ pub fn merge_books(
     let mut has_cover = book.cover.is_some();
     let mut changes = BookChanges::default();
     let mut tags = edit::book_strings(&tx, BOOK_TAGS, target)?;
+    let mut shelves = book.shelves.clone();
+    let mut status = book.status;
     let columns = custom::list(&tx)?;
     let mut merged = Merged::default();
     for &other in &others {
@@ -106,6 +108,12 @@ pub fn merge_books(
                 tags.push(tag.clone());
             }
         }
+        for shelf in &o.shelves {
+            if !shelves.iter().any(|s| fold(s) == fold(shelf)) {
+                shelves.push(shelf.clone());
+            }
+        }
+        status = status.max(o.status);
         for column in &columns {
             if book.custom.contains_key(&column.label) || changes.custom.contains_key(&column.id) {
                 continue;
@@ -122,6 +130,12 @@ pub fn merge_books(
     }
     if tags.len() != book.tags.len() {
         changes.tags = Some(tags);
+    }
+    if shelves.len() != book.shelves.len() {
+        changes.shelves = Some(shelves);
+    }
+    if status != book.status {
+        changes.status = Some(status);
     }
     edit::apply(&tx, target, &changes.cleaned()?, now)?;
     for &other in &others {

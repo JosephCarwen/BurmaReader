@@ -2,10 +2,12 @@
   import BookOpen from '@lucide/svelte/icons/book-open';
   import { actions } from '../actions';
   import { onMount } from 'svelte';
-  import { api, events, type BookDetails } from '../api';
+  import { api, events, READ_STATUSES, type BookDetails, type ReadStatus } from '../api';
+  import { errorText } from '../errors';
   import { fmt, t } from '../i18n';
   import { customColumns, formatCustom } from '../state/custom.svelte';
   import { library } from '../state/library.svelte';
+  import { ui } from '../state/ui.svelte';
   import { bookRemainingMs, isPaged, speedText } from '../reading';
   import { exact } from '../text';
   import Cover from './Cover.svelte';
@@ -46,6 +48,13 @@
   const others = $derived(book && library.selected.has(book.id) ? library.selected.size - 1 : library.selected.size);
 
   const search = (prefix: string, value: string) => void library.search(prefix + exact(value));
+
+  function setStatus(id: number, status: ReadStatus) {
+    api.updateBook(id, { status }).catch((err: unknown) => {
+      ui.notify(errorText(err));
+      readingVersion++;
+    });
+  }
 </script>
 
 <section class="details" aria-label={t.details.label}>
@@ -88,6 +97,31 @@
             {/each}
           </dd>
         {/if}
+        {#if book.shelves.length}
+          <dt>{t.details.shelves}</dt>
+          <dd class="chips">
+            {#each book.shelves as shelf (shelf)}
+              <button class="chip" onclick={() => search('shelf:', shelf)}>{shelf}</button>
+            {/each}
+          </dd>
+        {/if}
+        <dt>{t.details.status}</dt>
+        <dd>
+          {#key book}
+            {@const id = book.id}
+            <select
+              class="status"
+              class:none={book.status === 'none'}
+              value={book.status}
+              aria-label={t.details.status}
+              onchange={(e) => setStatus(id, e.currentTarget.value as ReadStatus)}
+            >
+              {#each READ_STATUSES as status (status)}
+                <option value={status}>{t.readStatus[status]}</option>
+              {/each}
+            </select>
+          {/key}
+        </dd>
         <dt>{t.details.formats}</dt>
         <dd class="chips">
           {#each book.formats as f (f.format)}
@@ -262,6 +296,32 @@
   .stars {
     color: var(--star);
     letter-spacing: 1px;
+  }
+
+  /* Статус чтения: выглядит как текст, рамка — при наведении. */
+  .status {
+    max-width: 100%;
+    margin: -2px 0 -2px -5px;
+    padding: 1px 4px;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+  }
+
+  .status:hover,
+  .status:focus-visible {
+    border-color: var(--border-strong);
+  }
+
+  .status.none {
+    color: var(--text-muted);
+  }
+
+  .status option {
+    background: var(--surface);
+    color: var(--text);
   }
 
   .link {

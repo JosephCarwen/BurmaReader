@@ -1,7 +1,7 @@
 <script lang="ts">
   import X from '@lucide/svelte/icons/x';
   import { onMount } from 'svelte';
-  import { api, type BulkChanges } from '../api';
+  import { api, READ_STATUSES, type BulkChanges, type ReadStatus } from '../api';
   import { errorText } from '../errors';
   import { fmt, t } from '../i18n';
   import { customColumns, parseCustomField } from '../state/custom.svelte';
@@ -24,6 +24,10 @@
   let rating = $state(-1);
   let addTags = $state('');
   let removeTags = $state('');
+  /** '' — не менять. */
+  let status = $state<ReadStatus | ''>('');
+  let addShelves = $state('');
+  let removeShelves = $state('');
   let publisher = $state('');
   let clearPublisher = $state(false);
   let language = $state('');
@@ -61,6 +65,11 @@
     if (add.length > 0) c.addTags = add;
     const remove = list(removeTags, ',');
     if (remove.length > 0) c.removeTags = remove;
+    if (status) c.status = status;
+    const shelvesToAdd = list(addShelves, ',');
+    if (shelvesToAdd.length > 0) c.addShelves = shelvesToAdd;
+    const shelvesToRemove = list(removeShelves, ',');
+    if (shelvesToRemove.length > 0) c.removeShelves = shelvesToRemove;
     if (clearPublisher) c.publisher = null;
     else if (clean(publisher)) c.publisher = clean(publisher);
     if (clean(language)) c.language = clean(language);
@@ -195,6 +204,23 @@
         <label for="bulk-remove-tags">{t.editor.bulk.removeTags}</label>
         <div>
           <SuggestInput id="bulk-remove-tags" bind:value={removeTags} options={filters.names.tags} separator="," />
+          <p class="hint">{t.editor.tagsHint}</p>
+        </div>
+
+        <label for="bulk-status">{t.editor.fields.status}</label>
+        <select id="bulk-status" class="field" bind:value={status}>
+          <option value="">{t.editor.bulk.statusKeep}</option>
+          {#each READ_STATUSES as s (s)}
+            <option value={s}>{t.readStatus[s]}</option>
+          {/each}
+        </select>
+
+        <label for="bulk-add-shelves">{t.editor.bulk.addShelves}</label>
+        <SuggestInput id="bulk-add-shelves" bind:value={addShelves} options={filters.names.shelves} separator="," />
+
+        <label for="bulk-remove-shelves">{t.editor.bulk.removeShelves}</label>
+        <div>
+          <SuggestInput id="bulk-remove-shelves" bind:value={removeShelves} options={filters.names.shelves} separator="," />
           <p class="hint">{t.editor.tagsHint}</p>
         </div>
 

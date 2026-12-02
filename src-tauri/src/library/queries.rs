@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::custom;
 use super::search::{self, Filter};
 use super::searches::{self, SearchKind};
+use super::shelves::{self, ReadStatus};
 use crate::error::{Error, Result};
 
 /// Столбец сортировки: из интерфейса приходит имя (`"title"`) или `{ "custom": id }`.
@@ -26,6 +27,8 @@ pub enum SortColumn {
     Publisher,
     Published,
     Language,
+    Status,
+    Shelves,
     /// Свой столбец (id).
     Custom(i64),
 }
@@ -46,6 +49,8 @@ impl<'de> Deserialize<'de> for SortColumn {
             Publisher,
             Published,
             Language,
+            Status,
+            Shelves,
         }
         #[derive(Deserialize)]
         #[serde(untagged)]
@@ -67,6 +72,8 @@ impl<'de> Deserialize<'de> for SortColumn {
                 Named::Publisher => Self::Publisher,
                 Named::Published => Self::Published,
                 Named::Language => Self::Language,
+                Named::Status => Self::Status,
+                Named::Shelves => Self::Shelves,
             },
         })
     }
@@ -88,6 +95,9 @@ impl SortColumn {
             Self::Publisher => (&["b.publisher"], false),
             Self::Published => (&["b.published"], false),
             Self::Language => (&["b.language"], false),
+            // Внутри статуса — по названию (индекс books_read_status).
+            Self::Status => (&["b.read_status", "b.sort_title"], true),
+            Self::Shelves => (&["b.shelves_sort"], true),
             // Ключ custom_values: у пустых значений тоже есть (EMPTY_SORT).
             Self::Custom(_) => (&["b.sort"], true),
         }
@@ -128,6 +138,9 @@ pub struct BookRow {
     pub language: Option<String>,
     /// Версия обложки или null, если обложки нет.
     pub cover: Option<i64>,
+    pub status: ReadStatus,
+    /// Полки через запятую.
+    pub shelves: String,
     /// Свои столбцы: имя для поиска → значение (пустые не передаются).
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub custom: HashMap<String, serde_json::Value>,
@@ -296,7 +309,9 @@ fn rows_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<BookRow>> {
             (SELECT group_concat(t.name, ', ' ORDER BY t.sort)
                FROM book_tags bt JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = b.id),
             (SELECT group_concat(f.format, ', ' ORDER BY f.format) FROM formats f WHERE f.book_id = b.id),
-            b.size, b.added_at, b.publisher, b.published, b.language, c.version
+            b.size, b.added_at, b.publisher, b.published, b.language, c.version, b.read_status,
+            (SELECT group_concat(sh.name, ', ' ORDER BY sh.sort)
+               FROM book_shelves bs JOIN shelves sh ON sh.id = bs.shelf_id WHERE bs.book_id = b.id)
          FROM books b
          LEFT JOIN series s ON s.id = b.series_id
          LEFT JOIN covers c ON c.book_id = b.id
@@ -321,6 +336,8 @@ fn rows_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<BookRow>> {
                 published: r.get(11)?,
                 language: r.get(12)?,
                 cover: r.get(13)?,
+                status: r.get(14)?,
+                shelves: r.get::<_, Option<String>>(15)?.unwrap_or_default(),
                 custom: HashMap::new(),
             })
         })?
@@ -385,6 +402,10 @@ pub struct BookDetails {
     pub added_at: i64,
     pub cover: Option<i64>,
     pub path: String,
+    pub status: ReadStatus,
+    /// Когда поставлен статус (секунды Unix).
+    pub status_at: Option<i64>,
+    pub shelves: Vec<String>,
     /// Свои столбцы: имя для поиска → значение (у тегов — список).
     pub custom: HashMap<String, serde_json::Value>,
     /// Чтение книги (None — не читали).
@@ -395,7 +416,7 @@ pub fn book_details(conn: &Connection, id: i64) -> Result<BookDetails> {
     let mut details = conn
         .query_row(
             "SELECT b.id, b.title, s.name, b.series_index, b.rating, b.description, b.publisher, b.language,
-                    b.published, b.isbn, b.added_at, c.version, b.path
+                    b.published, b.isbn, b.added_at, c.version, b.path, b.read_status, b.read_status_at
              FROM books b
              LEFT JOIN series s ON s.id = b.series_id
              LEFT JOIN covers c ON c.book_id = b.id
@@ -419,6 +440,9 @@ pub fn book_details(conn: &Connection, id: i64) -> Result<BookDetails> {
                     added_at: r.get(10)?,
                     cover: r.get(11)?,
                     path: r.get(12)?,
+                    status: r.get(13)?,
+                    status_at: r.get(14)?,
+                    shelves: Vec::new(),
                     custom: HashMap::new(),
                     reading: None,
                 })
@@ -436,6 +460,7 @@ pub fn book_details(conn: &Connection, id: i64) -> Result<BookDetails> {
         "SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = ?1 ORDER BY t.sort",
         id,
     )?;
+    details.shelves = strings(conn, shelves::BOOK_SHELVES, id)?;
     let mut stmt = conn.prepare_cached(
         "SELECT format, size, file_name FROM formats WHERE book_id = ?1 ORDER BY format",
     )?;
@@ -545,6 +570,25 @@ pub fn filter_tree(conn: &Connection, scope: &str) -> Result<Vec<FilterCategory>
             format!(
                 "SELECT CAST(b.rating AS TEXT), count(*) FROM books b{} GROUP BY b.rating ORDER BY b.rating DESC",
                 within("b.id", "WHERE")
+            ),
+        ),
+        // Статусы — именами для поиска (status:read), книги без статуса не показываются.
+        (
+            "status".to_string(),
+            format!(
+                "SELECT CASE b.read_status WHEN 1 THEN 'want' WHEN 2 THEN 'reading' ELSE 'read' END, count(*)
+                 FROM books b WHERE b.read_status > 0{} GROUP BY b.read_status ORDER BY b.read_status",
+                within("b.id", "AND")
+            ),
+        ),
+        // Полки — все, и пустые: их заводит читатель.
+        (
+            "shelves".to_string(),
+            format!(
+                "SELECT sh.name, count(bs.book_id) FROM shelves sh
+                 LEFT JOIN book_shelves bs ON bs.shelf_id = sh.id{}
+                 GROUP BY sh.id ORDER BY sh.sort",
+                within("bs.book_id", "AND")
             ),
         ),
     ];

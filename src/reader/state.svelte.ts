@@ -26,6 +26,7 @@ import { AutoScroll } from './autoscroll.svelte';
 import { SearchState } from './search.svelte';
 import { ReadAloud } from './speech.svelte';
 import { SessionTracker, type Turn } from './session';
+import { StatusNotice } from './status.svelte';
 import { preloadPdf } from './pdf';
 import { bookStyles, settings, styleKey, type ReaderSettings, type SettingsTab, type ThemeColors } from './settings.svelte';
 
@@ -139,7 +140,9 @@ class ReaderState {
   mapVersion = $state(0);
   /** Знаков в единице размера на видимой странице. */
   pageRatio = $state<number | null>(null);
-  readonly session = new SessionTracker(this.ref);
+  /** «Книга отмечена как прочитанная» с отменой. */
+  readonly statusNotice = new StatusNotice(this.ref);
+  readonly session = new SessionTracker(this.ref, (change) => this.statusNotice.show(change));
   /** Поиск по тексту книги. */
   readonly search: SearchState = new SearchState(this);
   /** Растёт по Ctrl+F: строка поиска получает фокус (и когда вкладка поиска уже открыта). */

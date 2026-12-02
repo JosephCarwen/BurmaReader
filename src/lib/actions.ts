@@ -1,6 +1,6 @@
 /** Команды панели инструментов и горячих клавиш. */
 import { ask, save } from '@tauri-apps/plugin-dialog';
-import { api } from './api';
+import { api, type BookRow } from './api';
 import { errorText } from './errors';
 import { t } from './i18n';
 import { importer } from './state/importer.svelte';
@@ -31,6 +31,16 @@ export const actions = {
     } else {
       ui.editor = { kind: 'bulk', ids: await library.selectedInListOrder() };
     }
+  },
+  /** Меню книги по правой кнопке: книга вне выделения становится единственной выделенной. */
+  async bookMenu(e: MouseEvent, index: number, row: BookRow | undefined): Promise<void> {
+    e.preventDefault();
+    if (!row) return;
+    const { clientX: x, clientY: y } = e;
+    if (!library.selected.has(row.id)) await library.selectOnly(index);
+    const ids = [...library.selected];
+    if (ids.length === 0) return;
+    ui.bookMenu = { x, y, ids, id: row.id, title: ids.length === 1 ? row.title : null };
   },
   /** Читать текущую книгу (или первую выделенную). */
   read(): void {

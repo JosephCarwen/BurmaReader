@@ -175,6 +175,8 @@ pub fn export_csv(conn: &Connection, ids: &[i64], target: &Path, tick: Tick<'_>)
         "ISBN",
         "Форматы",
         "Добавлена",
+        "Статус",
+        "Полки",
     ]
     .into_iter()
     .map(str::to_string)
@@ -213,6 +215,8 @@ pub fn export_csv(conn: &Connection, ids: &[i64], target: &Path, tick: Tick<'_>)
                 .collect::<Vec<_>>()
                 .join(", "),
             added(d.added_at),
+            status_label(d.status).to_string(),
+            d.shelves.join(", "),
         ];
         for column in &columns {
             let value = match d.custom.get(&column.label) {
@@ -247,6 +251,17 @@ pub fn export_csv(conn: &Connection, ids: &[i64], target: &Path, tick: Tick<'_>)
     fs::rename(&temp, target)?;
     tick(total, total)?;
     Ok(written)
+}
+
+/// Статус чтения словами (как в интерфейсе).
+fn status_label(status: super::shelves::ReadStatus) -> &'static str {
+    use super::shelves::ReadStatus;
+    match status {
+        ReadStatus::None => "",
+        ReadStatus::Want => "Хочу",
+        ReadStatus::Reading => "Читаю",
+        ReadStatus::Read => "Прочитано",
+    }
 }
 
 /// Дата добавления: ГГГГ-ММ-ДД.

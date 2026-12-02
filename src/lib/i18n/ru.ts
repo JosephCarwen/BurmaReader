@@ -55,12 +55,14 @@ export const ru = {
       { prefix: 'title:', description: 'только в названии', example: 'title:война' },
       { prefix: 'format:', description: 'формат файла', example: 'format:epub' },
       { prefix: 'rating:', description: 'оценка', example: 'rating:>=4' },
+      { prefix: 'status:', description: 'статус чтения: хочу, читаю, прочитано, нет', example: 'status:читаю' },
+      { prefix: 'shelf:', description: 'полка', example: 'shelf:отпуск' },
       { prefix: 'search:', description: 'сохранённый поиск', example: 'search:"любимое"' },
       { prefix: 'duplicate:', description: 'дубли: те же название и авторы', example: 'duplicate:true' },
       { prefix: 'id:', description: 'номера книг', example: 'id:12,15' },
     ],
     quotesHint:
-      'Точно: author:"=Лев Толстой". Исключить: -tag:фантастика или not. Любое из: tag:фэнтези or tag:сказки, скобки группируют. Можно по-русски: автор:, тег:, серия:',
+      'Точно: author:"=Лев Толстой". Исключить: -tag:фантастика или not. Любое из: tag:фэнтези or tag:сказки, скобки группируют. Можно по-русски: автор:, тег:, серия:, статус:, полка:',
     save: 'Сохранить поиск…',
     keysHint: '↑↓ — выбрать, Tab — вставить, Enter — искать, Esc — закрыть',
     failed: 'Не удалось выполнить поиск',
@@ -78,7 +80,46 @@ export const ru = {
     rating: 'Рейтинг',
     saved: 'Сохранённые поиски',
     publishers: 'Издатели',
+    status: 'Статус чтения',
+    shelves: 'Полки',
     noRating: 'Без оценки',
+  },
+
+  /** Статус чтения книги. */
+  readStatus: {
+    none: 'Без статуса',
+    want: 'Хочу',
+    reading: 'Читаю',
+    read: 'Прочитано',
+  },
+
+  shelves: {
+    create: 'Новая полка…',
+    createTitle: 'Новая полка',
+    name: 'Название полки',
+    createButton: 'Создать',
+    cancel: 'Отмена',
+    created: (name: string) => `Полка «${name}» создана`,
+    createdWith: (name: string, n: number) => `Полка «${name}»: ${num(n)} ${books(n)}`,
+    remove: 'Удалить полку…',
+    removeTitle: 'Удалить полку',
+    removeConfirm: (name: string, n: number) =>
+      n > 0
+        ? `Удалить полку «${name}»? На ней ${num(n)} ${books(n)}, сами книги останутся в библиотеке.`
+        : `Удалить пустую полку «${name}»?`,
+    removed: (name: string) => `Полка «${name}» удалена`,
+    hint: 'Полка — своя подборка книг. Если полка с таким именем уже есть, полки объединяются.',
+  },
+
+  /** Меню книги в списке и в сетке. */
+  bookMenu: {
+    read: 'Читать',
+    edit: 'Изменить метаданные…',
+    status: 'Статус чтения',
+    shelves: 'Полки',
+    noShelves: 'Полок пока нет',
+    remove: 'Удалить…',
+    selected: (n: number) => `Выделено: ${num(n)} ${books(n)}`,
   },
 
   catalog: {
@@ -152,6 +193,8 @@ export const ru = {
     publisher: 'Издатель',
     published: 'Издана',
     language: 'Язык',
+    status: 'Статус',
+    shelves: 'Полки',
   },
 
   table: {
@@ -239,6 +282,8 @@ export const ru = {
     description: 'Описание',
     alsoSelected: (n: number) => `И ещё ${num(n)} ${books(n)} в выделении`,
     readFormat: (format: string, file: string) => `Читать в формате ${format}\n${file}`,
+    status: 'Статус',
+    shelves: 'Полки',
     reading: 'Чтение',
     readingTime: (time: string, sessions: number) => `${time}, ${num(sessions)} ${sessionsWord(sessions)}`,
     readProgress: (percent: string) => `прочитано ${percent}`,
@@ -313,6 +358,11 @@ export const ru = {
   },
 
   reader: {
+    statusNotice: {
+      read: 'Книга отмечена как прочитанная',
+      undo: 'Отменить',
+      close: 'Закрыть',
+    },
     loading: 'Открываю книгу…',
     openFailed: 'Не удалось открыть книгу',
     contents: 'Оглавление, закладки и выделения',
@@ -646,6 +696,8 @@ export const ru = {
       published: 'Издана',
       isbn: 'ISBN',
       description: 'Описание',
+      status: 'Статус',
+      shelves: 'Полки',
     },
     authorsHint: 'Несколько авторов — через &',
     tagsHint: 'Через запятую',
@@ -692,6 +744,9 @@ export const ru = {
       ratingKeep: 'Не менять',
       addTags: 'Добавить теги',
       removeTags: 'Убрать теги',
+      statusKeep: 'Не менять',
+      addShelves: 'Положить на полки',
+      removeShelves: 'Убрать с полок',
       clearPublisher: 'Очистить',
     },
   },

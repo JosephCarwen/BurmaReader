@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::shelves::{self, ReadStatus};
 use super::write::{Named, upsert_author, upsert_named};
 use super::{Library, custom, derived, paths, sort};
 use crate::covers;
@@ -54,6 +55,10 @@ pub struct BookChanges {
     pub isbn: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub description: Option<Option<String>>,
+    /// Статус чтения (`none` — снять).
+    pub status: Option<ReadStatus>,
+    /// Полки книги — ровно эти (пустой список — ни одной).
+    pub shelves: Option<Vec<String>>,
     /// Свои столбцы: id → значение (null — очистить); остальные не меняются.
     #[serde(default)]
     pub custom: HashMap<i64, serde_json::Value>,
@@ -77,6 +82,11 @@ pub struct BulkChanges {
     pub publisher: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub language: Option<Option<String>>,
+    pub status: Option<ReadStatus>,
+    #[serde(default)]
+    pub add_shelves: Vec<String>,
+    #[serde(default)]
+    pub remove_shelves: Vec<String>,
     /// Свои столбцы: id → значение для всех книг (null — очистить).
     #[serde(default)]
     pub custom: HashMap<i64, serde_json::Value>,
@@ -152,6 +162,9 @@ impl BookChanges {
         if let Some(tags) = &mut self.tags {
             *tags = clean_names(tags);
         }
+        if let Some(shelves) = &mut self.shelves {
+            *shelves = clean_names(shelves);
+        }
         for value in [
             &mut self.series,
             &mut self.publisher,
@@ -197,6 +210,8 @@ impl BulkChanges {
         }
         self.add_tags = clean_names(&self.add_tags);
         self.remove_tags = clean_names(&self.remove_tags);
+        self.add_shelves = clean_names(&self.add_shelves);
+        self.remove_shelves = clean_names(&self.remove_shelves);
         clean_line(&mut self.series);
         clean_line(&mut self.publisher);
         clean_line(&mut self.language);
@@ -207,17 +222,19 @@ impl BulkChanges {
         Ok(self)
     }
 
-    /// Изменения для книги с номером `position` в списке; `tags` — её текущие теги.
-    fn for_book(&self, position: usize, tags: Vec<String>) -> BookChanges {
-        let tags = (!self.add_tags.is_empty() || !self.remove_tags.is_empty()).then(|| {
-            let remove: HashSet<String> = self.remove_tags.iter().map(|t| sort::fold(t)).collect();
-            let mut out: Vec<String> = tags
-                .into_iter()
-                .filter(|t| !remove.contains(&sort::fold(t)))
-                .collect();
-            out.extend(self.add_tags.iter().cloned());
-            clean_names(&out)
-        });
+    /// Меняются ли полки (нужны текущие полки книги).
+    fn touches_shelves(&self) -> bool {
+        !self.add_shelves.is_empty() || !self.remove_shelves.is_empty()
+    }
+
+    /// Изменения для книги с номером `position` в списке; `tags` и `shelves` — её текущие теги
+    /// и полки.
+    fn for_book(&self, position: usize, tags: Vec<String>, shelves: Vec<String>) -> BookChanges {
+        let tags = (!self.add_tags.is_empty() || !self.remove_tags.is_empty())
+            .then(|| merge_names(tags, &self.add_tags, &self.remove_tags));
+        let shelves = self
+            .touches_shelves()
+            .then(|| merge_names(shelves, &self.add_shelves, &self.remove_shelves));
         let numbered = matches!(self.series, Some(Some(_)));
         let series_index = match self.series_start {
             #[allow(clippy::cast_precision_loss)]
@@ -232,10 +249,23 @@ impl BulkChanges {
             tags,
             publisher: self.publisher.clone(),
             language: self.language.clone(),
+            status: self.status,
+            shelves,
             custom: self.custom.clone(),
             ..BookChanges::default()
         }
     }
+}
+
+/// Имена после правки: без убранных (без учёта регистра и «ё»), с добавленными.
+fn merge_names(current: Vec<String>, add: &[String], remove: &[String]) -> Vec<String> {
+    let remove: HashSet<String> = remove.iter().map(|t| sort::fold(t)).collect();
+    let mut out: Vec<String> = current
+        .into_iter()
+        .filter(|t| !remove.contains(&sort::fold(t)))
+        .collect();
+    out.extend(add.iter().cloned());
+    clean_names(&out)
 }
 
 /// Изменяет одну книгу.
@@ -274,7 +304,12 @@ pub fn update_books(
     let changes = changes.cleaned()?;
     update_each(conn, lib, ids, now, tick, &mut |tx, id, position| {
         let tags = book_strings(tx, BOOK_TAGS, id)?;
-        Ok(Some(changes.for_book(position, tags)))
+        let shelves = if changes.touches_shelves() {
+            book_strings(tx, shelves::BOOK_SHELVES, id)?
+        } else {
+            Vec::new()
+        };
+        Ok(Some(changes.for_book(position, tags, shelves)))
     })
 }
 
@@ -439,6 +474,15 @@ pub(crate) fn apply(tx: &Transaction<'_>, id: i64, c: &BookChanges, now: i64) ->
         if let Some(value) = value {
             tx.prepare_cached(sql)?.execute(params![value, id])?;
         }
+    }
+    if let Some(status) = c.status {
+        tx.prepare_cached(
+            "UPDATE books SET read_status = ?1, read_status_at = ?2 WHERE id = ?3 AND read_status <> ?1",
+        )?
+        .execute(params![status.code(), shelves::status_time(status, now), id])?;
+    }
+    if let Some(list) = &c.shelves {
+        shelves::set_book_shelves(tx, id, list, now)?;
     }
     if !c.custom.is_empty() {
         let columns = custom::list(tx)?;
@@ -782,18 +826,38 @@ mod tests {
         }
         .cleaned()
         .unwrap();
-        let book = bulk.for_book(2, vec!["Старое".into(), "Оставить".into()]);
+        let book = bulk.for_book(2, vec!["Старое".into(), "Оставить".into()], Vec::new());
         assert_eq!(book.series_index, Some(Some(5.0)));
         assert_eq!(
             book.tags,
             Some(vec!["Оставить".to_string(), "Новое".to_string()])
         );
+        assert_eq!(book.shelves, None);
         // Без новой серии номера не трогаем.
         let keep = BulkChanges {
             series_start: Some(1.0),
             ..BulkChanges::default()
         };
-        assert_eq!(keep.for_book(0, Vec::new()).series_index, None);
-        assert_eq!(keep.for_book(0, Vec::new()).tags, None);
+        assert_eq!(keep.for_book(0, Vec::new(), Vec::new()).series_index, None);
+        assert_eq!(keep.for_book(0, Vec::new(), Vec::new()).tags, None);
+    }
+
+    #[test]
+    fn bulk_shelves_and_status() {
+        let bulk = BulkChanges {
+            status: Some(ReadStatus::Want),
+            add_shelves: vec![" Отпуск ".into()],
+            remove_shelves: vec!["ДАЧА".into()],
+            ..BulkChanges::default()
+        }
+        .cleaned()
+        .unwrap();
+        let book = bulk.for_book(0, Vec::new(), vec!["Дача".into(), "Море".into()]);
+        assert_eq!(book.status, Some(ReadStatus::Want));
+        assert_eq!(
+            book.shelves,
+            Some(vec!["Море".to_string(), "Отпуск".to_string()])
+        );
+        assert_eq!(book.tags, None);
     }
 }

@@ -18,6 +18,7 @@ const MIGRATIONS: &[Migration] = &[
     migration_7,
     migration_8,
     migration_9,
+    migration_10,
 ];
 
 fn migration_1(tx: &Transaction<'_>) -> Result<()> {
@@ -62,6 +63,11 @@ fn migration_8(tx: &Transaction<'_>) -> Result<()> {
 
 fn migration_9(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(MIGRATION_9)?;
+    Ok(())
+}
+
+fn migration_10(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(MIGRATION_10)?;
     Ok(())
 }
 
@@ -359,6 +365,32 @@ CREATE TABLE highlights (
 CREATE INDEX highlights_book ON highlights(book_id, format, percent);
 ";
 
+/// Этап 7: статус чтения и полки (library/shelves.rs). read_status: 0 — нет, 1 — «Хочу»,
+/// 2 — «Читаю», 3 — «Прочитано»; read_status_at — когда поставлен. Полки без книг не удаляются.
+/// shelves_sort — ключ сортировки по полкам (пустой — U+10FFFF, как у тегов).
+const MIGRATION_10: &str = r"
+ALTER TABLE books ADD COLUMN read_status INTEGER NOT NULL DEFAULT 0 CHECK (read_status BETWEEN 0 AND 3);
+ALTER TABLE books ADD COLUMN read_status_at INTEGER;
+ALTER TABLE books ADD COLUMN shelves_sort TEXT NOT NULL DEFAULT '';
+UPDATE books SET shelves_sort = char(1114111);
+CREATE INDEX books_read_status ON books(read_status, sort_title);
+CREATE INDEX books_shelves_sort ON books(shelves_sort);
+
+CREATE TABLE shelves (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    sort TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE book_shelves (
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    shelf_id INTEGER NOT NULL REFERENCES shelves(id) ON DELETE CASCADE,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (book_id, shelf_id)
+) WITHOUT ROWID;
+CREATE INDEX book_shelves_shelf ON book_shelves(shelf_id);
+";
+
 /// Приводит схему к последней версии.
 pub fn migrate(conn: &mut Connection) -> Result<()> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -490,6 +522,46 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(found, vec![1]);
+    }
+
+    /// Книги, созданные до миграции 10, — без статуса и полок, ключ сортировки полок — «пусто».
+    #[test]
+    fn migration_10_adds_status_and_shelves() {
+        let mut conn = memory();
+        migrate_to(&mut conn, 0, 9).unwrap();
+        conn.execute_batch(
+            "INSERT INTO books (id, title, sort_title, author_sort, path, dedup_key, added_at, modified_at)
+                 VALUES (1, 'Книга', 'книга', 'автор', 'x', 'k', 0, 0);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let row: (i64, Option<i64>, String) = conn
+            .query_row(
+                "SELECT read_status, read_status_at, shelves_sort FROM books WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (0, None, "\u{10FFFF}".to_string()));
+        assert!(
+            conn.execute("UPDATE books SET read_status = 4 WHERE id = 1", [])
+                .is_err()
+        );
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        conn.execute_batch(
+            "INSERT INTO shelves (id, name, sort) VALUES (1, 'Отпуск', 'отпуск');
+             INSERT INTO book_shelves (book_id, shelf_id, added_at) VALUES (1, 1, 0);
+             DELETE FROM books WHERE id = 1;",
+        )
+        .unwrap();
+        let left: (i64, i64) = conn
+            .query_row(
+                "SELECT (SELECT count(*) FROM book_shelves), (SELECT count(*) FROM shelves)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(left, (0, 1), "полка без книг остаётся");
     }
 
     /// Позиция и закладки, записанные по схеме 2, переживают миграцию 3.

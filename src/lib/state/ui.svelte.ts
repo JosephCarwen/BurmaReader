@@ -13,6 +13,23 @@ export interface SearchDialogRequest {
   previous: string | null;
 }
 
+/** Окно «Новая полка»: книги, которые сразу положить на неё. */
+export interface ShelfDialogRequest {
+  books: number[];
+}
+
+/** Меню книги (правая кнопка в списке и в сетке). */
+export interface BookMenuRequest {
+  x: number;
+  y: number;
+  /** Выделенные книги. */
+  ids: number[];
+  /** Книга, по которой щёлкнули. */
+  id: number;
+  /** Её название, если выделена одна книга. */
+  title: string | null;
+}
+
 /** Окно «Сохранить на диск»: выделенные книги или весь текущий список. */
 export interface ExportRequest {
   ids: number[];
@@ -32,6 +49,8 @@ class UiState {
   checkOpen = $state(false);
   /** Окно «Статистика чтения». */
   statsOpen = $state(false);
+  shelfDialog = $state<ShelfDialogRequest | null>(null);
+  bookMenu = $state<BookMenuRequest | null>(null);
   toast = $state<string | null>(null);
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
 

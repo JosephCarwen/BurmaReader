@@ -37,6 +37,8 @@
 
   // svelte-ignore state_referenced_locally
   const authors = category === 'authors';
+  // svelte-ignore state_referenced_locally
+  const shelves = category === 'shelves';
   const title = $derived(
     isCustomKey(category) ? (customColumns.column(category)?.name ?? category.slice(1)) : t.filters[category],
   );
@@ -86,7 +88,7 @@
     return authors ? a === b : fold(a) === fold(b);
   }
 
-  async function run(start: Promise<number>, next: string | null) {
+  async function run(start: Promise<number>, next: string | null, done: string | null = null) {
     busy = true;
     error = null;
     message = null;
@@ -96,7 +98,7 @@
         error = errorText(job.error);
         return;
       }
-      message = summary(job);
+      message = done ?? summary(job);
       await load();
       if (next) await select(next, true);
       else {
@@ -127,11 +129,12 @@
 
   async function remove() {
     if (!current || busy || authors) return;
-    const confirmed = await ask(t.catalog.removeConfirm(current.name, current.count), {
-      title: t.catalog.removeTitle,
+    const name = current.name;
+    const confirmed = await ask(shelves ? t.shelves.removeConfirm(name, current.count) : t.catalog.removeConfirm(name, current.count), {
+      title: shelves ? t.shelves.removeTitle : t.catalog.removeTitle,
       kind: 'warning',
     });
-    if (confirmed) await run(api.removeCatalogItem(target(), current.name), null);
+    if (confirmed) await run(api.removeCatalogItem(target(), name), null, shelves ? t.shelves.removed(name) : null);
   }
 
   async function saveSort() {
@@ -244,7 +247,7 @@
               </button>
             </div>
           {/if}
-          <p class="hint">{authors ? t.catalog.authorsHint : t.catalog.hint}</p>
+          <p class="hint">{authors ? t.catalog.authorsHint : shelves ? t.shelves.hint : t.catalog.hint}</p>
         {:else}
           <p class="hint">{t.catalog.selectHint}</p>
         {/if}
@@ -260,7 +263,9 @@
     <footer>
       <div>
         {#if current && !authors}
-          <button type="button" class="button" disabled={busy} onclick={remove}>{t.catalog.removeButton}</button>
+          <button type="button" class="button" disabled={busy} onclick={remove}>
+            {shelves ? t.shelves.removeTitle : t.catalog.removeButton}
+          </button>
         {/if}
       </div>
       <button type="button" class="button" onclick={() => dialog.close()}>{t.catalog.close}</button>

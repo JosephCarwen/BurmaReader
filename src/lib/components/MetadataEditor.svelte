@@ -11,7 +11,7 @@
   import X from '@lucide/svelte/icons/x';
   import { ask, open as openFile } from '@tauri-apps/plugin-dialog';
   import { onMount } from 'svelte';
-  import { api, type BookChanges, type BookDetails, type CustomColumn, type FormatInfo } from '../api';
+  import { api, READ_STATUSES, type BookChanges, type BookDetails, type CustomColumn, type FormatInfo, type ReadStatus } from '../api';
   import { generateCover } from '../coverArt';
   import { errorText } from '../errors';
   import { fmt, t } from '../i18n';
@@ -39,6 +39,8 @@
     published: string;
     isbn: string;
     description: string;
+    status: ReadStatus;
+    shelves: string;
     /** Свои столбцы: id → значение поля (у оценки — число звёзд, у «да/нет» — yes/no). */
     custom: Record<number, string>;
   }
@@ -59,6 +61,8 @@
     published: '',
     isbn: '',
     description: '',
+    status: 'none',
+    shelves: '',
     custom: {},
   });
 
@@ -94,6 +98,8 @@
       published: b.published ?? '',
       isbn: b.isbn ?? '',
       description: b.description ?? '',
+      status: b.status,
+      shelves: b.shelves.join(', '),
       custom: Object.fromEntries(customColumns.list.map((c) => [c.id, customFieldText(c, b.custom[c.label])])),
     };
   }
@@ -151,6 +157,9 @@
     }
     const description = form.description.trim();
     if (description !== saved.description.trim()) c.description = description || null;
+    if (form.status !== saved.status) c.status = form.status;
+    const shelves = list(form.shelves, ',');
+    if (shelves.join(', ') !== list(saved.shelves, ',').join(', ')) c.shelves = shelves;
     for (const column of customColumns.list) {
       const now = form.custom[column.id] ?? '';
       if (!customChanged(column, now, saved.custom[column.id] ?? '')) continue;
@@ -426,6 +435,21 @@
           <p class="hint">{t.editor.tagsHint}</p>
         </div>
 
+        <label for="ed-status">{t.editor.fields.status}</label>
+        <div>
+          <select id="ed-status" class="field status" bind:value={form.status}>
+            {#each READ_STATUSES as status (status)}
+              <option value={status}>{t.readStatus[status]}</option>
+            {/each}
+          </select>
+        </div>
+
+        <label for="ed-shelves">{t.editor.fields.shelves}</label>
+        <div>
+          <SuggestInput id="ed-shelves" bind:value={form.shelves} options={filters.names.shelves} separator="," />
+          <p class="hint">{t.editor.tagsHint}</p>
+        </div>
+
         <label for="ed-publisher">{t.editor.fields.publisher}</label>
         <input id="ed-publisher" class="field" bind:value={form.publisher} spellcheck="false" />
 
@@ -530,6 +554,11 @@
     height: 28px;
     padding: 0 10px;
     font-size: 12px;
+  }
+
+  select.status {
+    width: auto;
+    min-width: 12em;
   }
 
   .fields {

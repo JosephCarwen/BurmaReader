@@ -142,6 +142,21 @@ export interface SessionData {
   bookBytes: number;
 }
 
+/** Статус чтения книги (library/shelves.rs). */
+export type ReadStatus = 'none' | 'want' | 'reading' | 'read';
+
+/** Статус чтения сменился сам после сохранения сессии. */
+export interface StatusChange {
+  from: ReadStatus;
+  to: ReadStatus;
+}
+
+/** Сохранённая сессия: номер и смена статуса книги, если была. */
+export interface SavedSession {
+  id: number;
+  status: StatusChange | null;
+}
+
 /** Какую книгу открыть: из адреса окна (reader.html?library=…&id=…&format=…). */
 export interface BookRef {
   library: string;
@@ -200,7 +215,9 @@ export const readerApi = {
   removeHighlight: (library: string, highlight: number) => invoke<void>('remove_highlight', { library, highlight }),
   /** Сохраняет текст в файл .md, выбранный в окне сохранения; путь или null (сохранение отменили). */
   exportHighlights: (fileName: string, text: string) => invoke<string | null>('export_highlights', { fileName, text }),
-  saveSession: (ref: BookRef, session: SessionData) => invoke<number>('save_reading_session', { ...ref, session }),
+  saveSession: (ref: BookRef, session: SessionData) => invoke<SavedSession>('save_reading_session', { ...ref, session }),
+  setStatus: (ref: BookRef, status: ReadStatus) =>
+    invoke<void>('set_reading_status', { library: ref.library, id: ref.id, status }),
   /** Семейства шрифтов Windows по алфавиту. */
   systemFonts: () => invoke<string[]>('system_fonts'),
   /** Перевод слова во включённых словарях (с начальными формами). */

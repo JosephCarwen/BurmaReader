@@ -9,7 +9,9 @@ export type BuiltinColumnKey =
   | 'added'
   | 'publisher'
   | 'published'
-  | 'language';
+  | 'language'
+  | 'status'
+  | 'shelves';
 
 /** Свой столбец: `#` и имя для поиска. */
 export type CustomColumnKey = `#${string}`;
@@ -49,6 +51,8 @@ export const COLUMNS: readonly ColumnDef[] = [
   { key: 'publisher', width: 180, visible: false },
   { key: 'published', width: 92, align: 'right', visible: false },
   { key: 'language', width: 100, visible: false },
+  { key: 'status', width: 104, visible: false },
+  { key: 'shelves', width: 160, visible: false },
 ];
 
 export const COLUMN_DEFS: ReadonlyMap<string, ColumnDef> = new Map(COLUMNS.map((c) => [c.key, c]));

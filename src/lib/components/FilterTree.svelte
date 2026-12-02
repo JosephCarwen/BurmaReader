@@ -1,10 +1,12 @@
 <script lang="ts">
+  import BookCheck from '@lucide/svelte/icons/book-check';
   import Bookmark from '@lucide/svelte/icons/bookmark';
   import Building2 from '@lucide/svelte/icons/building-2';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Columns3 from '@lucide/svelte/icons/columns-3';
   import FileType from '@lucide/svelte/icons/file-type';
   import Library from '@lucide/svelte/icons/library';
+  import LibraryBig from '@lucide/svelte/icons/library-big';
   import Search from '@lucide/svelte/icons/search';
   import Star from '@lucide/svelte/icons/star';
   import Tag from '@lucide/svelte/icons/tag';
@@ -17,6 +19,7 @@
   import { fmt, t } from '../i18n';
   import { catalogCategory, customColumns } from '../state/custom.svelte';
   import { filters, type FilterCategory, type FilterItem } from '../state/filters.svelte';
+  import { jobs } from '../state/jobs.svelte';
   import { library } from '../state/library.svelte';
   import { searches } from '../state/searches.svelte';
   import { ui } from '../state/ui.svelte';
@@ -32,9 +35,11 @@
     publishers: Building2,
     formats: FileType,
     rating: Star,
+    status: BookCheck,
+    shelves: LibraryBig,
     saved: Bookmark,
   };
-  const CATALOGS: readonly FilterKey[] = ['authors', 'series', 'tags', 'publishers'];
+  const CATALOGS: readonly FilterKey[] = ['authors', 'series', 'tags', 'publishers', 'shelves'];
   /** Справочник: встроенный или свой столбец со значениями (в дереве только такие). */
   const isCatalog = (key: FilterKey): key is CatalogKey => CATALOGS.includes(key) || isCustomKey(key);
   const iconFor = (key: FilterKey) => ICONS[key] ?? Columns3;
@@ -54,6 +59,8 @@
     publishers: false,
     formats: true,
     rating: false,
+    status: true,
+    shelves: true,
     saved: true,
   });
   let find = $state('');
@@ -134,28 +141,47 @@
       if (key === 'authors') {
         entries.push({ kind: 'action', label: t.catalog.sortKey, action: () => (ui.catalog = { category: key, item: name }) });
       } else {
-        entries.push({ kind: 'action', label: t.catalog.remove, action: () => void removeEverywhere(key, name, item.count) });
+        const label = key === 'shelves' ? t.shelves.remove : t.catalog.remove;
+        entries.push({ kind: 'action', label, action: () => void removeEverywhere(key, name, item.count) });
       }
-      entries.push({ kind: 'separator' }, { kind: 'action', label: t.catalog.manage, action: () => (ui.catalog = { category: key, item: null }) });
+      entries.push({ kind: 'separator' });
+      if (key === 'shelves') entries.push(newShelfEntry());
+      entries.push({ kind: 'action', label: t.catalog.manage, action: () => (ui.catalog = { category: key, item: null }) });
       return entries;
     }
     return [];
   }
 
+  const newShelfEntry = (): MenuEntry => ({ kind: 'action', label: t.shelves.create, action: () => (ui.shelfDialog = { books: [] }) });
+
+  /** Убрать значение из всех книг; полка удаляется совсем. */
   async function removeEverywhere(key: CatalogKey, name: string, count: number) {
     const category = catalogCategory(key);
     if (!category) return;
-    const confirmed = await ask(t.catalog.removeConfirm(name, count), { title: t.catalog.removeTitle, kind: 'warning' });
-    if (confirmed) await api.removeCatalogItem(category, name).catch((err: unknown) => ui.notify(errorText(err)));
+    const shelf = key === 'shelves';
+    const confirmed = await ask(shelf ? t.shelves.removeConfirm(name, count) : t.catalog.removeConfirm(name, count), {
+      title: shelf ? t.shelves.removeTitle : t.catalog.removeTitle,
+      kind: 'warning',
+    });
+    if (!confirmed) return;
+    try {
+      const job = await api.removeCatalogItem(category, name);
+      if (!shelf) return;
+      const done = await jobs.wait(job);
+      ui.notify(done.state === 'failed' ? errorText(done.error) : t.shelves.removed(name));
+    } catch (err) {
+      ui.notify(errorText(err));
+    }
   }
 
   function openCategoryMenu(e: MouseEvent, key: FilterKey) {
     if (!isCatalog(key)) return;
     e.preventDefault();
+    const manage: MenuEntry = { kind: 'action', label: t.catalog.manage, action: () => (ui.catalog = { category: key, item: null }) };
     menu = {
       x: e.clientX,
       y: e.clientY,
-      items: [{ kind: 'action', label: t.catalog.manage, action: () => (ui.catalog = { category: key, item: null }) }],
+      items: key === 'shelves' ? [newShelfEntry(), manage] : [manage],
     };
   }
 

@@ -1,5 +1,5 @@
-/** Дерево фильтров: авторы, серии, теги, форматы, оценки со счётчиками. Нужен и редактору (подсказки). */
-import { api, type BuiltinFilterKey, type FilterCategoryData, type FilterKey } from '../api';
+/** Дерево фильтров: авторы, серии, теги, форматы, оценки, статусы и полки со счётчиками. Нужен и редактору (подсказки). */
+import { api, type BuiltinFilterKey, type FilterCategoryData, type FilterKey, type ReadStatus } from '../api';
 import { isCustomKey } from '../columns';
 import { fmt, t } from '../i18n';
 import { exact, fold } from '../text';
@@ -30,6 +30,8 @@ const PREFIXES: Record<BuiltinFilterKey, string> = {
   publishers: 'publisher:',
   formats: 'format:',
   rating: 'rating:',
+  status: 'status:',
+  shelves: 'shelf:',
   saved: 'search:',
 };
 
@@ -38,6 +40,10 @@ function toItem(key: FilterKey, name: string, count: number): FilterItem {
     case 'formats': {
       const label = fmt.formatLabel(name);
       return { label, folded: fold(label), count, clause: PREFIXES[key] + name.toLowerCase(), stars: false };
+    }
+    case 'status': {
+      const label = t.readStatus[name as ReadStatus] ?? name;
+      return { label, folded: fold(label), count, clause: PREFIXES[key] + name, stars: false };
     }
     case 'rating': {
       const stars = name !== '0';
@@ -60,6 +66,7 @@ class FiltersState {
     authors: this.#names('authors'),
     series: this.#names('series'),
     tags: this.#names('tags'),
+    shelves: this.#names('shelves'),
   });
 
   #lastLoad = -Infinity;

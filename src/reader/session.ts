@@ -3,7 +3,7 @@
  * реже раза в минуту, когда окно прячут и когда его закрывают; по сессиям ядро считает скорость
  * и статистику. Время считается между действиями читателя (листание, клавиши, колесо, щелчки).
  */
-import { readerApi, type BookRef, type SessionData } from './api';
+import { readerApi, type BookRef, type SessionData, type StatusChange } from './api';
 import type { Totals } from './progress';
 
 /** Без действий дольше — читатель отвлёкся: засчитывается не больше «хвоста» (#tail). */
@@ -35,8 +35,12 @@ export class SessionTracker {
   #saving: Promise<void> = Promise.resolve();
   #closed: Totals = { units: 0, chars: 0, pages: 0, activeMs: 0 };
 
-  constructor(ref: BookRef) {
+  readonly #onStatus: (change: StatusChange) => void;
+
+  /** onStatus — статус книги сменился сам (сессия дошла до порога «Читаю» или «Прочитано»). */
+  constructor(ref: BookRef, onStatus: (change: StatusChange) => void = () => {}) {
     this.#ref = ref;
+    this.#onStatus = onStatus;
     document.addEventListener('visibilitychange', () => this.#onVisibility());
   }
 
@@ -168,12 +172,14 @@ export class SessionTracker {
     if (!session || (session.activeMs < MIN_SAVE_MS && session.pages === 0)) return this.#saving;
     this.#saving = this.#saving.then(async () => {
       try {
-        session.id = await readerApi.saveSession(this.#ref, {
+        const saved = await readerApi.saveSession(this.#ref, {
           ...session,
           endedAt: Date.now(),
           activeMs: Math.round(session.activeMs),
           bookBytes: session.bookBytes || this.#bookUnits,
         });
+        session.id = saved.id;
+        if (saved.status) this.#onStatus(saved.status);
       } catch (err) {
         console.error('save session', err);
       }

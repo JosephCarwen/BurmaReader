@@ -8,6 +8,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
+use super::shelves::{self, ReadStatus};
 use crate::error::{Error, Result};
 use crate::formats::Format;
 
@@ -577,6 +578,68 @@ pub fn save_session(
             ],
             |r| r.get(0),
         )?)
+}
+
+/// Столько чтения в сессии (мс) — книгу читают, а не только открыли: статус «Читаю».
+pub const STARTED_MS: i64 = 30_000;
+
+/// Статус чтения сменился после сессии.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct StatusChange {
+    pub from: ReadStatus,
+    pub to: ReadStatus,
+}
+
+/// Сохранённая сессия и смена статуса чтения, если она была.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SavedSession {
+    pub id: i64,
+    pub status: Option<StatusChange>,
+}
+
+/// Сохраняет сессию и меняет статус книги, когда сессия переходит порог: набрала STARTED_MS чтения —
+/// «Читаю» (если статуса не было или стоял «Хочу»), дошла листанием до FINISHED — «Прочитано».
+/// Только в момент перехода: статус, который читатель поставил сам (или отменил), следующее
+/// сохранение той же сессии не перебивает.
+pub fn save_session_and_status(
+    conn: &Connection,
+    book_id: i64,
+    format: Format,
+    s: &SessionData,
+) -> Result<SavedSession> {
+    let before: Option<(f64, i64)> = match s.id {
+        Some(id) => conn
+            .prepare_cached(
+                "SELECT end_percent, active_ms FROM reading_sessions WHERE id = ?1 AND book_id = ?2",
+            )?
+            .query_row(params![id, book_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?,
+        None => None,
+    };
+    let (before_percent, before_ms) = before.unwrap_or((s.start_percent, 0));
+    let id = save_session(conn, book_id, format, s)?;
+    let forward = s.pages > 0 || s.bytes > 0;
+    let finished = s.end_percent >= FINISHED && before_percent < FINISHED;
+    let started = s.active_ms >= STARTED_MS && before_ms < STARTED_MS;
+    if !forward || !(finished || started) {
+        return Ok(SavedSession { id, status: None });
+    }
+    let from = shelves::status(conn, book_id)?;
+    let to = if finished {
+        ReadStatus::Read
+    } else if from < ReadStatus::Reading {
+        ReadStatus::Reading
+    } else {
+        from
+    };
+    if to == from {
+        return Ok(SavedSession { id, status: None });
+    }
+    shelves::set_status(conn, book_id, to, s.ended_at.div_euclid(1000))?;
+    Ok(SavedSession {
+        id,
+        status: Some(StatusChange { from, to }),
+    })
 }
 
 /// Скорость чтения для оценки оставшегося времени: эта книга в этом формате и книги того же вида

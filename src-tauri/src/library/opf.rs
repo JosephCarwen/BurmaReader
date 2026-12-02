@@ -171,6 +171,12 @@ pub fn render(conn: &Connection, lib: &Library, id: i64) -> Result<(String, Stri
         );
     }
     meta(&mut x, "calibre:timestamp", &iso_date(d.added_at));
+    if d.status != super::shelves::ReadStatus::None {
+        meta(&mut x, "burmareader:status", d.status.name());
+    }
+    for shelf in &d.shelves {
+        meta(&mut x, "burmareader:shelf", shelf);
+    }
     if !d.custom.is_empty() {
         let mut keys: Vec<&String> = d.custom.keys().collect();
         keys.sort();

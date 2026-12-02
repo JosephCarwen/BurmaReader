@@ -434,6 +434,30 @@ pub fn remove_catalog_item(
     })
 }
 
+/// Статусы и полки выделенных книг (меню книги).
+#[tauri::command]
+pub async fn book_marks(
+    state: State<'_, AppState>,
+    ids: Vec<i64>,
+) -> Result<crate::library::shelves::Marks> {
+    state
+        .library()?
+        .read(|c| crate::library::shelves::marks(c, &ids))
+}
+
+/// Новая полка (такая уже есть — она); возвращает имя, как оно записано.
+#[tauri::command]
+pub async fn create_shelf(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<String> {
+    write_in_background(&app, &state, move |lib| {
+        crate::library::shelves::create(&lib.connect()?, &name)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn set_author_sort(
     app: AppHandle,

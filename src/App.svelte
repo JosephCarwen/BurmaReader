@@ -6,7 +6,9 @@
   import FolderOpen from '@lucide/svelte/icons/folder-open';
   import DetailsPanel from './lib/components/DetailsPanel.svelte';
   import DropOverlay from './lib/components/DropOverlay.svelte';
+  import BookMenu from './lib/components/BookMenu.svelte';
   import ExportDialog from './lib/components/ExportDialog.svelte';
+  import ShelfDialog from './lib/components/ShelfDialog.svelte';
   import LibraryCheckDialog from './lib/components/LibraryCheckDialog.svelte';
   import ImportReport from './lib/components/ImportReport.svelte';
   import NamedSearchDialog from './lib/components/NamedSearchDialog.svelte';
@@ -101,6 +103,16 @@
 {#if ui.searchDialog}
   {#key ui.searchDialog}
     <NamedSearchDialog request={ui.searchDialog} />
+  {/key}
+{/if}
+{#if ui.shelfDialog}
+  {#key ui.shelfDialog}
+    <ShelfDialog request={ui.shelfDialog} />
+  {/key}
+{/if}
+{#if ui.bookMenu}
+  {#key ui.bookMenu}
+    <BookMenu request={ui.bookMenu} />
   {/key}
 {/if}
 <!-- Редакторы загружаются отдельным чанком при первом открытии: запуск их не ждёт. -->

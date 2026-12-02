@@ -16,6 +16,7 @@ pub mod replace;
 pub mod schema;
 pub mod search;
 pub mod searches;
+pub mod shelves;
 pub mod sort;
 pub mod write;
 
