@@ -84,6 +84,15 @@ pub fn merge_books(
                 "INSERT INTO formats (book_id, format, file_name, size) VALUES (?1, ?2, ?3, ?4)",
                 params![target, f.format, name, f.size],
             )?;
+            // Позиция, закладки и выделения этого формата — к оставшейся книге: файл тот же.
+            for table in ["reading_progress", "bookmarks", "highlights"] {
+                tx.execute(
+                    &format!(
+                        "UPDATE OR REPLACE {table} SET book_id = ?1 WHERE book_id = ?2 AND format = ?3"
+                    ),
+                    params![target, other, f.format],
+                )?;
+            }
             merged.formats += 1;
         }
         if !has_cover && let Some((path, file_name)) = queries::cover_file(&tx, other)? {

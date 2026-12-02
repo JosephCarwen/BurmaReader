@@ -1,6 +1,12 @@
+import type { DrawFunction, Overlayer } from './overlayer.js';
 import type { Book, Resolved, TocItem } from './types';
 
 export type { Book, Resolved, TocItem };
+
+/** Выделение для foliate-js: value — CFI диапазона (ключ рисунка на слое раздела). */
+export interface Annotation {
+  value: string;
+}
 
 /** Положение в книге (событие relocate). */
 export interface Location {
@@ -22,7 +28,8 @@ export interface Renderer extends HTMLElement {
   /** Только у foliate-paginator: true в режиме прокрутки. */
   readonly scrolled?: boolean;
   setStyles?(styles: string | [string, string]): void;
-  getContents(): { doc: Document; index?: number }[];
+  /** Загруженные документы; у foliate-paginator — с номером раздела и слоем рисунков. */
+  getContents(): { doc: Document; index?: number; overlayer?: Overlayer }[];
   goTo(target: Resolved | Promise<Resolved>): Promise<void>;
   next(distance?: number): Promise<void>;
   prev(distance?: number): Promise<void>;
@@ -46,6 +53,17 @@ export interface ViewEventMap extends HTMLElementEventMap {
   load: CustomEvent<{ doc: Document; index: number }>;
   link: CustomEvent<{ a: HTMLAnchorElement; href: string }>;
   'external-link': CustomEvent<{ a: HTMLAnchorElement; href_: string }>;
+  /** Раздел загружен, у него появился слой рисунков: пора добавить его выделения. */
+  'create-overlay': CustomEvent<{ index: number }>;
+  /** addAnnotation: нарисовать выделение функцией draw. */
+  'draw-annotation': CustomEvent<{
+    draw: <O>(func: DrawFunction<O>, options: O) => void;
+    annotation: Annotation;
+    doc: Document;
+    range: Range;
+  }>;
+  /** Щелчок по выделению. */
+  'show-annotation': CustomEvent<{ value: string; index: number; range: Range }>;
 }
 
 export class View extends HTMLElement {
@@ -66,6 +84,12 @@ export class View extends HTMLElement {
   goRight(): Promise<void>;
   getCFI(index: number, range?: Range | null): string;
   getSectionFractions(): number[];
+  /** Глава (и страница печатного издания) места в разделе. */
+  getProgressOf(index: number, range: Range): { tocItem?: TocItem | null; pageItem?: TocItem | null };
+  resolveCFI(cfi: string): Resolved;
+  /** Рисует выделение, если его раздел загружен (событие draw-annotation); remove — стирает. */
+  addAnnotation(annotation: Annotation, remove?: boolean): Promise<{ index: number; label: string } | undefined>;
+  deleteAnnotation(annotation: Annotation): Promise<{ index: number; label: string } | undefined>;
   deselect(): void;
   addEventListener<K extends keyof ViewEventMap>(
     type: K,

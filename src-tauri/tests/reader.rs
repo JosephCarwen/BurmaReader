@@ -9,7 +9,9 @@ use burmareader_lib::formats::Format;
 use burmareader_lib::import::{self, Observer, Progress};
 use burmareader_lib::library::Library;
 use burmareader_lib::library::queries::{self, Sort};
-use burmareader_lib::library::reading::{self, NewBookmark, SessionData};
+use burmareader_lib::library::reading::{
+    self, HighlightChanges, NewBookmark, NewHighlight, SessionData,
+};
 use burmareader_lib::reader::load_reader_book;
 use tauri::http::{Method, StatusCode, header};
 
@@ -146,6 +148,146 @@ fn bookmarks_are_sorted_and_removed() {
         .read(|c| reading::bookmarks(c, id, Format::Epub))
         .unwrap();
     assert_eq!(list.len(), 1);
+}
+
+#[test]
+fn highlights_keep_paragraphs_colors_and_notes() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let lib = library(root.path(), cache.path());
+    let id = book_with(&lib, "EPUB");
+    let conn = lib.connect().unwrap();
+    let new = |position: &str, percent: f64, text: &str| NewHighlight {
+        position: position.into(),
+        percent,
+        color: "yellow".into(),
+        style: "highlight".into(),
+        text: text.into(),
+        note: None,
+        chapter: Some("  Глава   2 ".into()),
+    };
+    let late = reading::add_highlight(
+        &conn,
+        id,
+        Format::Epub,
+        &new(
+            "epubcfi(/6/10!/4/2,/1:0,/1:20)",
+            0.6,
+            "  Первый   абзац \r\n\n  Второй абзац  ",
+        ),
+        10,
+    )
+    .unwrap();
+    assert_eq!(late.text, "Первый абзац\nВторой абзац");
+    assert_eq!(late.chapter.as_deref(), Some("Глава 2"));
+    assert_eq!((late.created_at, late.updated_at), (10, 10));
+    let early = reading::add_highlight(
+        &conn,
+        id,
+        Format::Epub,
+        &NewHighlight {
+            note: Some("\n  заметка \n\n\n вторая строка ".into()),
+            ..new("epubcfi(/6/4!/4/2,/1:0,/1:5)", 0.1, "Начало")
+        },
+        11,
+    )
+    .unwrap();
+    assert_eq!(early.note.as_deref(), Some("заметка\n\n вторая строка"));
+
+    // В порядке чтения; у другого формата своих выделений нет.
+    let list = lib
+        .read(|c| reading::highlights(c, id, Format::Epub))
+        .unwrap();
+    assert_eq!(
+        list.iter().map(|h| h.id).collect::<Vec<_>>(),
+        [early.id, late.id]
+    );
+    assert!(
+        lib.read(|c| reading::highlights(c, id, Format::Pdf))
+            .unwrap()
+            .is_empty()
+    );
+
+    // Меняется только то, что передано; пустая заметка удаляет заметку.
+    let changed = reading::update_highlight(
+        &conn,
+        late.id,
+        &HighlightChanges {
+            color: Some("green".into()),
+            note: Some("Важно".into()),
+            ..HighlightChanges::default()
+        },
+        20,
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            changed.color.as_str(),
+            changed.style.as_str(),
+            changed.note.as_deref(),
+            changed.updated_at
+        ),
+        ("green", "highlight", Some("Важно"), 20)
+    );
+    assert_eq!((changed.text, changed.created_at), (late.text, 10));
+    let cleared = reading::update_highlight(
+        &conn,
+        late.id,
+        &HighlightChanges {
+            style: Some("underline".into()),
+            note: Some("  ".into()),
+            ..HighlightChanges::default()
+        },
+        21,
+    )
+    .unwrap();
+    assert_eq!(
+        (cleared.color.as_str(), cleared.style.as_str(), cleared.note),
+        ("green", "underline", None)
+    );
+    let kept = reading::update_highlight(
+        &conn,
+        early.id,
+        &HighlightChanges {
+            color: Some("blue".into()),
+            ..HighlightChanges::default()
+        },
+        22,
+    )
+    .unwrap();
+    assert_eq!(kept.note, early.note);
+
+    // Неверные данные не записываются.
+    let bad_color = NewHighlight {
+        color: "Red; DROP".into(),
+        ..new("epubcfi(/6/4!/4)", 0.2, "x")
+    };
+    let err = reading::add_highlight(&conn, id, Format::Epub, &bad_color, 30).unwrap_err();
+    assert_eq!(err.code(), "invalid_input");
+    assert!(
+        reading::add_highlight(
+            &conn,
+            id,
+            Format::Epub,
+            &new("epubcfi(/6/4!/4)", 0.2, " \n "),
+            30
+        )
+        .is_err()
+    );
+    let empty_style = HighlightChanges {
+        style: Some(String::new()),
+        ..HighlightChanges::default()
+    };
+    assert!(reading::update_highlight(&conn, early.id, &empty_style, 30).is_err());
+
+    // Выделения приходят читалке вместе с книгой.
+    let book = load_reader_book(&lib, id, Format::Epub).unwrap();
+    assert_eq!(book.highlights.len(), 2);
+
+    assert!(reading::remove_highlight(&conn, early.id).unwrap());
+    assert!(!reading::remove_highlight(&conn, early.id).unwrap());
+    let gone = reading::update_highlight(&conn, early.id, &HighlightChanges::default(), 40);
+    assert_eq!(gone.unwrap_err().code(), "not_found");
 }
 
 #[test]

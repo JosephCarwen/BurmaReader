@@ -17,6 +17,7 @@ const MIGRATIONS: &[Migration] = &[
     migration_6,
     migration_7,
     migration_8,
+    migration_9,
 ];
 
 fn migration_1(tx: &Transaction<'_>) -> Result<()> {
@@ -56,6 +57,11 @@ fn migration_7(tx: &Transaction<'_>) -> Result<()> {
 
 fn migration_8(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(MIGRATION_8)?;
+    Ok(())
+}
+
+fn migration_9(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(MIGRATION_9)?;
     Ok(())
 }
 
@@ -331,6 +337,26 @@ CREATE TABLE reading_sessions (
 );
 CREATE INDEX reading_sessions_book ON reading_sessions(book_id, format, started_at);
 CREATE INDEX reading_sessions_started ON reading_sessions(started_at);
+";
+
+/// Выделения и заметки читалки: свои у каждого формата книги, как закладки. position — CFI
+/// диапазона, percent — начало выделения в книге; color и style — имена (цвета задаёт читалка).
+const MIGRATION_9: &str = r"
+CREATE TABLE highlights (
+    id INTEGER PRIMARY KEY,
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    format TEXT NOT NULL,
+    position TEXT NOT NULL,
+    percent REAL NOT NULL,
+    color TEXT NOT NULL,
+    style TEXT NOT NULL,
+    text TEXT NOT NULL,
+    note TEXT,
+    chapter TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX highlights_book ON highlights(book_id, format, percent);
 ";
 
 /// Приводит схему к последней версии.

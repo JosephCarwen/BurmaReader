@@ -1,5 +1,6 @@
 /** Настройки читалки: общие для всех книг, хранятся в localStorage (видны всем окнам читалки). */
 import { ACTIONS, assignable, DEFAULT_KEYS, DEFAULT_ZONES, ZONE_ACTIONS, type Action, type KeyMap, type ZoneAction } from './controls';
+import { HIGHLIGHT_COLORS, HIGHLIGHT_STYLES, type HighlightColor, type HighlightStyle } from './highlights';
 
 export type ReaderTheme = 'light' | 'sepia' | 'green' | 'dark' | 'black' | 'custom';
 export type ThemeChoice = ReaderTheme | 'auto';
@@ -65,6 +66,9 @@ export interface ReaderSettings {
   /** Колесо мыши листает страницы (в режиме страниц и у PDF). */
   wheel: boolean;
   wheelInvert: boolean;
+  /** Цвет и вид нового выделения: последние выбранные. */
+  highlightColor: HighlightColor;
+  highlightStyle: HighlightStyle;
 }
 
 export const DEFAULTS: ReaderSettings = {
@@ -92,6 +96,8 @@ export const DEFAULTS: ReaderSettings = {
   keys: DEFAULT_KEYS,
   wheel: true,
   wheelInvert: false,
+  highlightColor: 'yellow',
+  highlightStyle: 'highlight',
 };
 
 export const LIMITS = {
@@ -205,6 +211,8 @@ function load(): ReaderSettings {
     keys: loadKeys(saved.keys),
     wheel: bool(saved.wheel, DEFAULTS.wheel),
     wheelInvert: bool(saved.wheelInvert, DEFAULTS.wheelInvert),
+    highlightColor: pick(saved.highlightColor, HIGHLIGHT_COLORS, DEFAULTS.highlightColor),
+    highlightStyle: pick(saved.highlightStyle, HIGHLIGHT_STYLES, DEFAULTS.highlightStyle),
   };
 }
 

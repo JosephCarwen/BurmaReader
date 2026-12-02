@@ -1,6 +1,7 @@
-//! Чтение: какой формат открыть, позиция в книге, закладки, сессии чтения и статистика.
+//! Чтение: какой формат открыть, позиция в книге, закладки, выделения с заметками, сессии чтения
+//! и статистика.
 //!
-//! Позиция и закладки свои у каждого формата книги: CFI из EPUB не подходит к PDF. Сессии
+//! Позиция, закладки и выделения свои у каждого формата книги: CFI из EPUB не подходит к PDF. Сессии
 //! (таблица reading_sessions, миграция 8) записывает читалка: время чтения без пауз и пройденный
 //! объём — из них скорость, оставшееся время и статистика.
 
@@ -26,6 +27,10 @@ const PREFERRED: [Format; 9] = [
 const MAX_POSITION: usize = 4096;
 const MAX_LABEL: usize = 200;
 const MAX_EXCERPT: usize = 300;
+const MAX_HIGHLIGHT: usize = 20_000;
+const MAX_NOTE: usize = 20_000;
+/// Имя цвета или вида выделения.
+const MAX_NAME: usize = 24;
 
 /// Позиция чтения: CFI (у PDF — CFI страницы) и доля прочитанного от 0 до 1.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -55,6 +60,49 @@ pub struct NewBookmark {
     pub percent: f64,
     pub label: Option<String>,
     pub excerpt: Option<String>,
+}
+
+/// Выделенный в книге текст: цвет, вид и заметка.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Highlight {
+    pub id: i64,
+    /// CFI выделенного диапазона (с приставкой версии разметки, как позиция чтения).
+    pub position: String,
+    /// Начало выделения в книге, 0–1.
+    pub percent: f64,
+    /// Имя цвета (yellow, green…): сами цвета задаёт читалка.
+    pub color: String,
+    /// Вид: highlight (заливка), underline, strikethrough, squiggly.
+    pub style: String,
+    /// Выделенный текст; абзацы — через перевод строки.
+    pub text: String,
+    pub note: Option<String>,
+    /// Глава, в которой выделение.
+    pub chapter: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewHighlight {
+    pub position: String,
+    pub percent: f64,
+    pub color: String,
+    pub style: String,
+    pub text: String,
+    pub note: Option<String>,
+    pub chapter: Option<String>,
+}
+
+/// Изменения выделения: нет поля — не менять; пустая заметка удаляет заметку.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HighlightChanges {
+    pub color: Option<String>,
+    pub style: Option<String>,
+    pub note: Option<String>,
 }
 
 /// Файл формата: папка книги (относительно библиотеки), имя файла и размер.
@@ -235,6 +283,126 @@ pub fn remove_bookmark(conn: &Connection, id: i64) -> Result<bool> {
         > 0)
 }
 
+fn highlight_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Highlight> {
+    Ok(Highlight {
+        id: r.get(0)?,
+        position: r.get(1)?,
+        percent: r.get(2)?,
+        color: r.get(3)?,
+        style: r.get(4)?,
+        text: r.get(5)?,
+        note: r.get(6)?,
+        chapter: r.get(7)?,
+        created_at: r.get(8)?,
+        updated_at: r.get(9)?,
+    })
+}
+
+/// Выделения формата книги в порядке чтения.
+pub fn highlights(conn: &Connection, book_id: i64, format: Format) -> Result<Vec<Highlight>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, position, percent, color, style, text, note, chapter, created_at, updated_at
+         FROM highlights WHERE book_id = ?1 AND format = ?2 ORDER BY percent, id",
+    )?;
+    let rows = stmt
+        .query_map(params![book_id, format.code()], highlight_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+pub fn add_highlight(
+    conn: &Connection,
+    book_id: i64,
+    format: Format,
+    new: &NewHighlight,
+    now: i64,
+) -> Result<Highlight> {
+    let position = check_position(&new.position)?.to_string();
+    let percent = check_percent(new.percent)?;
+    let color = check_name(&new.color, "color")?.to_string();
+    let style = check_name(&new.style, "style")?.to_string();
+    let text =
+        paragraphs(&new.text, MAX_HIGHLIGHT).ok_or_else(|| Error::InvalidInput("text".into()))?;
+    let note = new.note.as_deref().and_then(note_text);
+    let chapter = new.chapter.as_deref().and_then(|s| clip(s, MAX_LABEL));
+    let id = conn
+        .prepare_cached(
+            "INSERT INTO highlights
+                 (book_id, format, position, percent, color, style, text, note, chapter, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10) RETURNING id",
+        )?
+        .query_row(
+            params![
+                book_id,
+                format.code(),
+                position,
+                percent,
+                color,
+                style,
+                text,
+                note,
+                chapter,
+                now
+            ],
+            |r| r.get(0),
+        )?;
+    Ok(Highlight {
+        id,
+        position,
+        percent,
+        color,
+        style,
+        text,
+        note,
+        chapter,
+        created_at: now,
+        updated_at: now,
+    })
+}
+
+/// Меняет цвет, вид или заметку выделения; NotFound — выделения уже нет.
+pub fn update_highlight(
+    conn: &Connection,
+    id: i64,
+    changes: &HighlightChanges,
+    now: i64,
+) -> Result<Highlight> {
+    let color = changes
+        .color
+        .as_deref()
+        .map(|c| check_name(c, "color"))
+        .transpose()?;
+    let style = changes
+        .style
+        .as_deref()
+        .map(|s| check_name(s, "style"))
+        .transpose()?;
+    let note = changes.note.as_deref().map(note_text);
+    conn.prepare_cached(
+        "UPDATE highlights SET
+             color = coalesce(?2, color),
+             style = coalesce(?3, style),
+             note = CASE WHEN ?4 THEN ?5 ELSE note END,
+             updated_at = ?6
+         WHERE id = ?1
+         RETURNING id, position, percent, color, style, text, note, chapter, created_at, updated_at",
+    )?
+    .query_row(
+        params![id, color, style, note.is_some(), note.flatten(), now],
+        highlight_row,
+    )
+    .optional()?
+    .ok_or(Error::NotFound)
+}
+
+/// Удаляет выделение; false — его уже не было.
+pub fn remove_highlight(conn: &Connection, id: i64) -> Result<bool> {
+    Ok(conn
+        .prepare_cached("DELETE FROM highlights WHERE id = ?1")?
+        .execute([id])?
+        > 0)
+}
+
 fn check_position(position: &str) -> Result<&str> {
     let position = position.trim();
     if position.is_empty() || position.len() > MAX_POSITION {
@@ -251,15 +419,59 @@ fn check_percent(percent: f64) -> Result<f64> {
     }
 }
 
+/// Имя цвета или вида выделения: латинские буквы в нижнем регистре и дефис.
+fn check_name<'a>(name: &'a str, field: &str) -> Result<&'a str> {
+    let valid = !name.is_empty()
+        && name.len() <= MAX_NAME
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-');
+    if valid {
+        Ok(name)
+    } else {
+        Err(Error::InvalidInput(field.into()))
+    }
+}
+
 /// Строка без лишних пробелов, не длиннее max символов; пустая — None.
 fn clip(s: &str, max: usize) -> Option<String> {
-    let cleaned = crate::text::clean(s);
-    if cleaned.is_empty() {
+    shorten(crate::text::clean(s), max)
+}
+
+/// Текст по абзацам: пробелы внутри строк схлопнуты, пустые строки убраны.
+fn paragraphs(s: &str, max: usize) -> Option<String> {
+    let lines: Vec<String> = s
+        .lines()
+        .map(crate::text::clean)
+        .filter(|line| !line.is_empty())
+        .collect();
+    shorten(lines.join("\n"), max)
+}
+
+/// Заметка как её написали: без пробелов в конце строк и без лишних пустых строк.
+fn note_text(s: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut blank = false;
+    for line in s.trim_start().lines().map(str::trim_end) {
+        if line.is_empty() {
+            blank = true;
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str(if blank { "\n\n" } else { "\n" });
+        }
+        blank = false;
+        out.push_str(line);
+    }
+    shorten(out, MAX_NOTE)
+}
+
+/// Не длиннее max символов (обрезанное — с многоточием); пустая строка — None.
+fn shorten(s: String, max: usize) -> Option<String> {
+    if s.is_empty() {
         return None;
     }
-    match cleaned.char_indices().nth(max) {
-        Some((end, _)) => Some(format!("{}…", cleaned[..end].trim_end())),
-        None => Some(cleaned),
+    match s.char_indices().nth(max) {
+        Some((end, _)) => Some(format!("{}…", s[..end].trim_end())),
+        None => Some(s),
     }
 }
 

@@ -88,6 +88,10 @@ pub fn run() {
             commands::reading_stats,
             reader::add_bookmark,
             reader::remove_bookmark,
+            reader::add_highlight,
+            reader::update_highlight,
+            reader::remove_highlight,
+            reader::export_highlights,
         ])
         .on_window_event(|window, event| {
             memory::on_window_event(window, event);

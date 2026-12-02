@@ -1,6 +1,17 @@
 const createSVGElement = tag =>
     document.createElementNS('http://www.w3.org/2000/svg', tag)
 
+// BurmaReader: те же ли прямоугольники (для redraw).
+const sameRects = (a, b) => {
+    if (!b || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+        const x = a[i], y = b[i]
+        if (x.left !== y.left || x.top !== y.top || x.width !== y.width || x.height !== y.height)
+            return false
+    }
+    return true
+}
+
 export class Overlayer {
     #svg = createSVGElement('svg')
     #map = new Map()
@@ -30,8 +41,11 @@ export class Overlayer {
     redraw() {
         for (const obj of this.#map.values()) {
             const { range, draw, options, element } = obj
-            this.#svg.removeChild(element)
             const rects = range.getClientRects()
+            // BurmaReader: прямоугольники прежние — и рисунок прежний. View.expand() зовёт redraw
+            // после каждой вёрстки, при загрузке раздела — 3–4 раза, и почти всегда ничего не сдвинулось.
+            if (sameRects(rects, obj.rects)) continue
+            this.#svg.removeChild(element)
             const el = draw(rects, options)
             this.#svg.append(el)
             obj.element = el

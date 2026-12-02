@@ -1,7 +1,7 @@
 //! Окна читалки: одно окно на книгу и формат.
 //!
 //! Окно создаётся скрытым и показывается командой `reader_ready`, когда страница уже отрисована
-//! на сохранённой позиции. Позиция чтения и закладки хранятся в базе библиотеки; команды
+//! на сохранённой позиции. Позиция чтения, закладки и выделения хранятся в базе библиотеки; команды
 //! проверяют id библиотеки, чтобы после её смены окно не писало в чужую базу.
 
 use std::collections::HashMap;
@@ -20,7 +20,10 @@ use crate::config::WindowSize;
 use crate::error::{Error, Result};
 use crate::formats::Format;
 use crate::formats::fb2_html::Manifest;
-use crate::library::reading::{self, Bookmark, NewBookmark, Progress, ReadingSpeed, SessionData};
+use crate::library::reading::{
+    self, Bookmark, Highlight, HighlightChanges, NewBookmark, NewHighlight, Progress, ReadingSpeed,
+    SessionData,
+};
 use crate::library::{Library, now};
 use crate::state::AppState;
 
@@ -185,18 +188,22 @@ pub struct ReaderBook {
     pub fb2: Option<Manifest>,
     pub progress: Option<Progress>,
     pub bookmarks: Vec<Bookmark>,
+    pub highlights: Vec<Highlight>,
     /// Скорость чтения (для оставшегося времени до конца главы и книги).
     pub speed: ReadingSpeed,
 }
 
 /// Данные книги для читалки (без файлов: их окно берёт по протоколу book://).
 pub fn load_reader_book(lib: &Library, id: i64, format: Format) -> Result<ReaderBook> {
-    let ((title, authors), file, progress, bookmarks, speed) = lib.read(|c| {
+    let ((title, authors), file, progress, (bookmarks, highlights), speed) = lib.read(|c| {
         Ok((
             reading::title(c, id)?,
             reading::format_file(c, id, format)?,
             reading::progress(c, id, format)?,
-            reading::bookmarks(c, id, format)?,
+            (
+                reading::bookmarks(c, id, format)?,
+                reading::highlights(c, id, format)?,
+            ),
             reading::speed(c, id, format, now())?,
         ))
     })?;
@@ -230,6 +237,7 @@ pub fn load_reader_book(lib: &Library, id: i64, format: Format) -> Result<Reader
         fb2,
         progress,
         bookmarks,
+        highlights,
         speed,
     })
 }
@@ -303,6 +311,71 @@ pub async fn remove_bookmark(
 ) -> Result<()> {
     let lib = library_for(&state, &library)?;
     blocking(move || reading::remove_bookmark(&lib.connect()?, bookmark).map(|_| ())).await
+}
+
+#[tauri::command]
+pub async fn add_highlight(
+    state: State<'_, AppState>,
+    library: String,
+    id: i64,
+    format: String,
+    highlight: NewHighlight,
+) -> Result<Highlight> {
+    let lib = library_for(&state, &library)?;
+    let format = parse_format(&format)?;
+    blocking(move || reading::add_highlight(&lib.connect()?, id, format, &highlight, now())).await
+}
+
+#[tauri::command]
+pub async fn update_highlight(
+    state: State<'_, AppState>,
+    library: String,
+    highlight: i64,
+    changes: HighlightChanges,
+) -> Result<Highlight> {
+    let lib = library_for(&state, &library)?;
+    blocking(move || reading::update_highlight(&lib.connect()?, highlight, &changes, now())).await
+}
+
+#[tauri::command]
+pub async fn remove_highlight(
+    state: State<'_, AppState>,
+    library: String,
+    highlight: i64,
+) -> Result<()> {
+    let lib = library_for(&state, &library)?;
+    blocking(move || reading::remove_highlight(&lib.connect()?, highlight).map(|_| ())).await
+}
+
+/// Сохраняет выделения книги в Markdown (текст готовит читалка). Файл выбирают в окне сохранения
+/// ядра, а не читалки: окно книги не может записать файл без спроса. None — сохранение отменили.
+#[tauri::command]
+pub async fn export_highlights(
+    window: WebviewWindow,
+    file_name: String,
+    text: String,
+) -> Result<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let name = format!(
+        "{}.md",
+        crate::library::paths::sanitize(&file_name, 120, "highlights")
+    );
+    blocking(move || {
+        let Some(path) = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_file_name(name)
+            .add_filter("Markdown", &["md"])
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let path = path.into_path().map_err(|e| Error::Other(e.to_string()))?;
+        std::fs::write(&path, text)?;
+        Ok(Some(path.display().to_string()))
+    })
+    .await
 }
 
 /// Закрывает все окна читалки (после смены библиотеки их книги недоступны).

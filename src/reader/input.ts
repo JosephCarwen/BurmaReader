@@ -1,6 +1,6 @@
 /**
- * Клавиши, колесо мыши и щелчки по странице — действия по настройкам (controls.ts).
- * Обработчики висят и на окне, и на документах книги.
+ * Клавиши, колесо мыши и щелчки по странице — действия по настройкам (controls.ts), выделение
+ * текста мышью. Обработчики висят и на окне, и на документах книги.
  */
 import { keyLabel, comboOf, type Action, type ZoneAction } from './controls';
 import { DEFAULTS, LIMITS, settings } from './settings.svelte';
@@ -15,8 +15,15 @@ const ARROW_SCROLL = 80;
 
 let wheelSum = 0;
 let wheelPausedUntil = 0;
-/** Нажатие закрыло настройки или оглавление: щелчок после него страницу не листает. */
+/** Нажатие закрыло настройки, оглавление или панель выделения: щелчок после него страницу не листает. */
 let swallowClick = false;
+
+/** Щелчок закрыл панель — не листать (флаг сбрасывается). */
+function swallowed(): boolean {
+  const value = swallowClick;
+  swallowClick = false;
+  return value;
+}
 
 const paginated = () => reader.fixedLayout || settings.values.flow === 'paginated';
 
@@ -25,7 +32,7 @@ export function changeFontSize(direction: 1 | -1): void {
   settings.set({ fontSize: Math.min(max, Math.max(min, settings.values.fontSize + direction)) });
 }
 
-export function togglePanel(panel: 'toc' | 'bookmarks'): void {
+export function togglePanel(panel: 'toc' | 'bookmarks' | 'highlights'): void {
   reader.panel = reader.panel === panel ? null : panel;
   reader.settingsOpen = false;
 }
@@ -93,6 +100,7 @@ export function runAction(action: ZoneAction, combo?: string): boolean {
       return true;
     case 'toc':
     case 'bookmarks':
+    case 'highlights':
       togglePanel(action);
       return true;
     case 'bookmark':
@@ -148,7 +156,8 @@ export function onKey(e: KeyboardEvent): void {
   reader.session.input();
   const target = e.target as Element | null;
   if (e.key === 'Escape') {
-    if (reader.settingsOpen) reader.settingsOpen = false;
+    if (reader.popup) reader.closePopup(true);
+    else if (reader.settingsOpen) reader.settingsOpen = false;
     else if (reader.panel) reader.panel = null;
     else if (reader.barsShown) reader.barsShown = false;
     else if (reader.fullscreen) void reader.toggleFullscreen();
@@ -175,12 +184,16 @@ export function onMouseUp(e: MouseEvent): void {
 }
 
 /**
- * Нажатие мыши вне настроек и оглавления закрывает их. Нажатие по странице, которое их закрыло,
- * страницу не листает.
+ * Нажатие мыши вне настроек, оглавления и панели выделения закрывает их. Нажатие по странице,
+ * которое их закрыло, страницу не листает.
  */
 export function closeOverlays(target: Element | null, onPage: boolean): void {
   reader.session.input();
   let closed = false;
+  if (reader.popup && !target?.closest?.('.highlight-popup')) {
+    reader.closePopup();
+    closed = true;
+  }
   if (reader.settingsOpen && !target?.closest?.('.settings-anchor')) {
     reader.settingsOpen = false;
     closed = true;
@@ -194,10 +207,6 @@ export function closeOverlays(target: Element | null, onPage: boolean): void {
 
 /** Щелчок по странице: действие зоны 3×3 (x, y — в координатах окна). */
 function clickZone(x: number, y: number): void {
-  if (swallowClick) {
-    swallowClick = false;
-    return;
-  }
   const rect = reader.view?.getBoundingClientRect();
   if (!rect || rect.width === 0 || rect.height === 0) return;
   const column = Math.min(2, Math.max(0, Math.floor(((x - rect.left) / rect.width) * 3)));
@@ -207,7 +216,8 @@ function clickZone(x: number, y: number): void {
 
 /** Щелчок по полям вокруг текста (вне документа книги). */
 export function onViewClick(e: MouseEvent): void {
-  if (e.button === 0 && e.target === reader.view) clickZone(e.clientX, e.clientY);
+  if (e.button !== 0 || e.target !== reader.view) return;
+  if (!swallowed()) clickZone(e.clientX, e.clientY);
 }
 
 /** Обработчики для каждого загруженного документа книги (раздела или страницы PDF). */
@@ -216,10 +226,20 @@ export function attachDocument(doc: Document): void {
   doc.addEventListener('wheel', onWheel, { passive: false });
   doc.addEventListener('mouseup', onMouseUp);
   doc.addEventListener('pointerdown', (e) => closeOverlays(e.target as Element | null, true));
+  // Выделение мышью закончено — панель действий над ним (выделение меняется до конца mouseup).
+  doc.addEventListener('pointerup', (e) => {
+    if (e.button === 0) setTimeout(() => reader.showSelection(doc));
+  });
+  doc.addEventListener('selectionchange', () => {
+    if (reader.popup?.selection?.doc === doc && doc.getSelection()?.isCollapsed) reader.closePopup();
+  });
   doc.addEventListener('click', (e) => {
+    if (e.button !== 0 || swallowed()) return;
     // Ссылки foliate-js обрабатывает сам и отменяет действие по умолчанию.
-    if (e.defaultPrevented || e.button !== 0) return;
+    if (e.defaultPrevented) return;
     if (!doc.getSelection()?.isCollapsed) return;
+    // Щелчок по выделению открывает его панель (событие show-annotation foliate-js).
+    if (reader.hitsHighlight(doc, e)) return;
     if ((e.target as Element | null)?.closest?.('a, button, input, select, textarea, audio, video')) return;
     // Страницы PDF масштабируются: координаты документа — в координаты окна.
     const view = doc.defaultView;

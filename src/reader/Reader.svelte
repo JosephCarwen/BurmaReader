@@ -13,6 +13,8 @@
   import type { TocItem } from '../../vendor/foliate-js/view.js';
   import { t } from '../lib/i18n';
   import BookmarkList from './BookmarkList.svelte';
+  import HighlightList from './HighlightList.svelte';
+  import HighlightPopup from './HighlightPopup.svelte';
   import { attachDocument, closeOverlays, onKey, onMouseUp, onViewClick, onWheel, togglePanel, withKey } from './input';
   import { readerApi } from './api';
   import ReaderSettings from './ReaderSettings.svelte';
@@ -126,7 +128,7 @@
         title={withKey(t.reader.contents, 'toc')}
         aria-label={t.reader.contents}
         aria-pressed={reader.panel !== null}
-        onclick={() => togglePanel(reader.panel === 'bookmarks' ? 'bookmarks' : 'toc')}
+        onclick={() => togglePanel(reader.panel ?? 'toc')}
       >
         <PanelLeft size={18} />
       </button>
@@ -183,7 +185,16 @@
 
   <main class="body">
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (клавиши обрабатываются на уровне окна) -->
-    <div class="book" bind:this={host} bind:clientWidth={hostWidth} onwheel={onWheel} onclick={onViewClick}></div>
+    <!-- Заливка выделений: на светлой странице смешивается с текстом (буквы остаются чёрными), на тёмной — поверх. -->
+    <div
+      class="book"
+      style:--overlayer-highlight-opacity={settings.colors.dark ? 0.4 : 0.45}
+      style:--overlayer-highlight-blend-mode={settings.colors.dark ? 'normal' : 'multiply'}
+      bind:this={host}
+      bind:clientWidth={hostWidth}
+      onwheel={onWheel}
+      onclick={onViewClick}
+    ></div>
     {#if dim > 0}
       <div class="dim" style:opacity={dim}></div>
     {/if}
@@ -201,20 +212,27 @@
           <button role="tab" aria-selected={reader.panel === 'bookmarks'} onclick={() => (reader.panel = 'bookmarks')}>
             {t.reader.bookmarks}{#if reader.bookmarks.length}<span class="count">{reader.bookmarks.length}</span>{/if}
           </button>
+          <button role="tab" aria-selected={reader.panel === 'highlights'} onclick={() => (reader.panel = 'highlights')}>
+            {t.reader.highlights.title}{#if reader.highlights.length}<span class="count">{reader.highlights.length}</span>{/if}
+          </button>
         </div>
-        <div class="panel-body">
+        <!-- Список выделений прокручивается сам (он виртуальный), а не вся панель. -->
+        <div class="panel-body" class:fill={reader.panel === 'highlights'}>
           {#if reader.panel === 'toc'}
             {#if reader.toc.length}
               <TocTree items={reader.toc} current={currentToc} path={tocPath} onselect={selectToc} />
             {:else}
               <p class="empty muted">{t.reader.noToc}</p>
             {/if}
-          {:else}
+          {:else if reader.panel === 'bookmarks'}
             <BookmarkList />
+          {:else}
+            <HighlightList />
           {/if}
         </div>
       </aside>
     {/if}
+    <HighlightPopup />
   </main>
 
   <footer class="bar bottom">
@@ -420,6 +438,13 @@
     min-height: 0;
     overflow: auto;
     padding: 6px;
+  }
+
+  .panel-body.fill {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 6px 0 0;
   }
 
   .empty {

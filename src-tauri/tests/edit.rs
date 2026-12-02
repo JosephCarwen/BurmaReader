@@ -17,7 +17,7 @@ use burmareader_lib::library::merge;
 use burmareader_lib::library::opf;
 use burmareader_lib::library::paths::FolderTemplate;
 use burmareader_lib::library::queries::{self, BookDetails, Sort, SortColumn};
-use burmareader_lib::library::reading::{self, SessionData};
+use burmareader_lib::library::reading::{self, NewBookmark, NewHighlight, SessionData};
 use burmareader_lib::library::replace::{self, ReplaceField, ReplaceSpec};
 use burmareader_lib::library::{Library, now};
 
@@ -796,8 +796,39 @@ fn finds_duplicates_and_merges_books() {
     let db = BookDetailsLite::from(f.details(b), &db);
     let mut expected: HashSet<String> = da.formats.iter().map(|x| x.format.clone()).collect();
     expected.extend(db.formats.iter().cloned());
+    // Чтение формата, который переходит в первую книгу, переходит вместе с ним.
+    let moved = BookFormat::from_code(&db.formats[0]).unwrap();
+    reading::save_progress(&conn, b, moved, "epubcfi(/6/4!/4)", 0.3, 1).unwrap();
+    reading::add_bookmark(
+        &conn,
+        b,
+        moved,
+        &NewBookmark {
+            position: "epubcfi(/6/4!/4)".into(),
+            percent: 0.3,
+            label: None,
+            excerpt: None,
+        },
+        1,
+    )
+    .unwrap();
+    let highlight = NewHighlight {
+        position: "epubcfi(/6/4!/4/2,/1:0,/1:5)".into(),
+        percent: 0.3,
+        color: "yellow".into(),
+        style: "highlight".into(),
+        text: "Начало".into(),
+        note: Some("Заметка".into()),
+        chapter: None,
+    };
+    reading::add_highlight(&conn, b, moved, &highlight, 1).unwrap();
     let merged = merge::merge_books(&mut conn, &f.lib, a, &[b, a, b], now(), 7).unwrap();
     assert_eq!(merged.formats, db.formats.len());
+    let progress = reading::progress(&conn, a, moved).unwrap().unwrap();
+    assert_eq!(progress.position, "epubcfi(/6/4!/4)");
+    assert_eq!(reading::bookmarks(&conn, a, moved).unwrap().len(), 1);
+    let highlights = reading::highlights(&conn, a, moved).unwrap();
+    assert_eq!(highlights[0].note.as_deref(), Some("Заметка"));
     assert_eq!(merged.removed.len(), 1);
     assert!(
         merged.removed[0].is_dir(),

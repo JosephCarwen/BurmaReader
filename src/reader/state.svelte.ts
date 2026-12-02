@@ -1,4 +1,4 @@
-/** Состояние окна читалки: открытие книги, положение, закладки, сохранение позиции. */
+/** Состояние окна читалки: открытие книги, положение, закладки и выделения, сохранение позиции. */
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { tick } from 'svelte';
 import * as CFI from '../../vendor/foliate-js/epubcfi.js';
@@ -7,9 +7,19 @@ import type { Location, TocItem, View } from '../../vendor/foliate-js/view.js';
 import { errorText } from '../lib/errors';
 import { t } from '../lib/i18n';
 import { isApiError } from '../lib/api';
-import { readerApi, type Bookmark, type BookFormat, type BookRef, type ReaderBook, type ReadingProgress } from './api';
+import {
+  readerApi,
+  type Bookmark,
+  type BookFormat,
+  type BookRef,
+  type Highlight,
+  type HighlightChanges,
+  type ReaderBook,
+  type ReadingProgress,
+} from './api';
 import { BookLoadError, openBook } from './book';
 import type { Book } from '../../vendor/foliate-js/types';
+import { colorValue, drawHighlight, highlightsMarkdown, rangeFraction, rangeRect, sectionLookup, type HighlightColor, type Rect } from './highlights';
 import { BookMap, unitsPerMinute } from './progress';
 import { SessionTracker, type Turn } from './session';
 import { preloadPdf } from './pdf';
@@ -53,6 +63,21 @@ function refFromUrl(): BookRef {
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Панель действий над текстом: только что выделенный мышью или сохранённое выделение. */
+export interface Popup {
+  /** Где текст, в координатах окна. */
+  anchor: Rect;
+  /** Выделенный мышью текст; index — раздел книги (null у PDF: там выделения не сохраняются). */
+  selection: { doc: Document; index: number | null; range: Range; text: string } | null;
+  /** id сохранённого выделения. */
+  highlight: number | null;
+  /** Открыт редактор заметки. */
+  editing: boolean;
+}
+
+/** Выделения по порядку в книге. */
+const byPosition = (a: Highlight, b: Highlight) => a.percent - b.percent || a.id - b.id;
+
 /** Пункты оглавления подряд, с вложенными. */
 const flattenToc = (items: TocItem[]): TocItem[] =>
   items.flatMap((item) => [item, ...(item.subitems ? flattenToc(item.subitems) : [])]);
@@ -76,10 +101,12 @@ class ReaderState {
   toc = $state.raw<TocItem[]>([]);
   location = $state.raw<Location | null>(null);
   bookmarks = $state.raw<Bookmark[]>([]);
+  highlights = $state.raw<Highlight[]>([]);
+  popup = $state.raw<Popup | null>(null);
   fixedLayout = $state(false);
   canGoBack = $state(false);
   canGoForward = $state(false);
-  panel = $state<'toc' | 'bookmarks' | null>(null);
+  panel = $state<'toc' | 'bookmarks' | 'highlights' | null>(null);
   settingsOpen = $state(false);
   /** Открытая вкладка настроек (помнится, пока окно открыто). */
   settingsTab = $state<SettingsTab>('text');
@@ -128,6 +155,12 @@ class ReaderState {
   #intent: 'turn' | 'jump' | null = null;
   /** Видимая страница: начало и размер в единицах размера, знаков на ней. */
   #page: { start: number; units: number; chars: number } | null = null;
+  /** Раздел книги каждого выделения (id → номер; null — позиция не разбирается). */
+  #sections = new Map<number, number | null>();
+  /** Раздел по CFI без его разбора (см. sectionLookup); null — спросить foliate-js. */
+  #quickSection: (cfi: string) => number | null = () => null;
+  /** Выделения по CFI (без приставки), для списка this.highlights. */
+  #cfiIndex: { list: Highlight[]; map: Map<string, Highlight> } | null = null;
 
   /** Запросы, которые не зависят от интерфейса, — сразу, до монтирования. */
   start(scriptStart: number): void {
@@ -148,6 +181,7 @@ class ReaderState {
       this.info = info;
       this.#prefix = info.fb2 ? `fb2v${info.fb2.version}:` : '';
       this.bookmarks = info.bookmarks;
+      this.highlights = info.highlights;
       this.#saved = info.progress?.position ?? null;
       const book = await openBook(info);
       if (book.positionPrefix) this.#prefix = book.positionPrefix;
@@ -165,6 +199,14 @@ class ReaderState {
         this.onDocument?.(e.detail.doc);
         this.#refine(e.detail.doc, e.detail.index);
       });
+      view.addEventListener('create-overlay', (e) => this.#drawSection(e.detail.index));
+      view.addEventListener('draw-annotation', (e) => {
+        const highlight = this.#byCfi(e.detail.annotation.value);
+        if (highlight) {
+          e.detail.draw(drawHighlight, { color: colorValue(highlight.color), style: highlight.style, note: !!highlight.note });
+        }
+      });
+      view.addEventListener('show-annotation', (e) => this.#showHighlight(e.detail.value, e.detail.range));
       view.history.addEventListener('index-change', () => {
         this.canGoBack = view.history.canGoBack;
         this.canGoForward = view.history.canGoForward;
@@ -172,6 +214,7 @@ class ReaderState {
       host.append(view);
       await view.open(book);
       performance.mark('view-opened');
+      this.#quickSection = sectionLookup(book.sections);
       this.fixedLayout = view.isFixedLayout;
       this.toc = book.toc ?? [];
       this.applySettings(settings.values, settings.colors);
@@ -330,6 +373,8 @@ class ReaderState {
 
   #onRelocate(detail: Location): void {
     this.location = detail;
+    // Текст под панелью уехал (листание, прокрутка, новый размер окна); заметку не теряем.
+    if (this.popup && !this.popup.editing) this.popup = null;
     this.#track(detail);
     const position = detail.cfi ? this.#prefix + detail.cfi : null;
     if (position && position !== this.#saved) {
@@ -450,6 +495,177 @@ class ReaderState {
     } catch (err) {
       console.error('bookmark', err);
     }
+  }
+
+  // Выделения: рисуются на слое раздела foliate-js, когда раздел загружен (create-overlay).
+
+  /** Раздел книги, в котором выделение (null — позиция от другой версии разметки или не разбирается). */
+  #sectionOf(highlight: Highlight): number | null {
+    let index = this.#sections.get(highlight.id);
+    if (index === undefined) {
+      const cfi = this.decode(highlight.position);
+      index = cfi ? (this.#quickSection(cfi) ?? this.#resolveSection(cfi)) : null;
+      this.#sections.set(highlight.id, index);
+    }
+    return index;
+  }
+
+  #resolveSection(cfi: string): number | null {
+    try {
+      return this.view?.resolveCFI(cfi).index ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Выделение по CFI: словарь строится заново, только когда список изменился. */
+  #byCfi(cfi: string): Highlight | undefined {
+    if (this.#cfiIndex?.list !== this.highlights) {
+      const map = new Map<string, Highlight>();
+      for (const highlight of this.highlights) {
+        const key = this.decode(highlight.position);
+        if (key) map.set(key, highlight);
+      }
+      this.#cfiIndex = { list: this.highlights, map };
+    }
+    return this.#cfiIndex.map.get(cfi);
+  }
+
+  /** Рисует выделение (или стирает), если его раздел загружен. */
+  #paint(highlight: Highlight, remove = false): void {
+    const cfi = this.decode(highlight.position);
+    if (!cfi || !this.view) return;
+    this.view.addAnnotation({ value: cfi }, remove).catch((err) => console.error('highlight', err));
+  }
+
+  #drawSection(index: number): void {
+    for (const highlight of this.highlights) {
+      if (this.#sectionOf(highlight) === index) this.#paint(highlight);
+    }
+  }
+
+  #rect(range: Range): Rect | null {
+    const visible = this.view?.getBoundingClientRect();
+    return visible ? rangeRect(range, visible) : null;
+  }
+
+  /** Щелчок по выделению: его панель (если в это время не выделяют текст). */
+  #showHighlight(cfi: string, range: Range): void {
+    const highlight = this.#byCfi(cfi);
+    if (!highlight || range.startContainer.ownerDocument?.getSelection()?.isCollapsed === false) return;
+    const anchor = this.#rect(range);
+    if (anchor) this.popup = { anchor, selection: null, highlight: highlight.id, editing: false };
+  }
+
+  /** Мышью выделили текст: панель действий над ним. */
+  showSelection(doc: Document): void {
+    const selection = doc.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
+    const text = selection.toString().trim();
+    if (!text) return;
+    const range = selection.getRangeAt(0).cloneRange();
+    const anchor = this.#rect(range);
+    if (!anchor) return;
+    const content = this.view?.renderer.getContents().find((c) => c.doc === doc);
+    const index = !this.fixedLayout && content?.index !== undefined ? content.index : null;
+    this.popup = { anchor, selection: { doc, index, range, text }, highlight: null, editing: false };
+  }
+
+  /** Щелчок пришёлся на выделение (его панель откроет событие show-annotation). */
+  hitsHighlight(doc: Document, point: { x: number; y: number }): boolean {
+    const overlayer = this.view?.renderer.getContents().find((c) => c.doc === doc)?.overlayer;
+    const [key] = overlayer?.hitTest(point) ?? [];
+    return key !== undefined && !key.startsWith('foliate-search:');
+  }
+
+  /** Закрывает панель над текстом; clearSelection — и снимает выделение мышью. */
+  closePopup(clearSelection = false): void {
+    const selection = this.popup?.selection;
+    this.popup = null;
+    if (clearSelection) selection?.doc.getSelection()?.removeAllRanges();
+  }
+
+  /** Сохраняет выделенный мышью текст; editNote — и открывает редактор заметки. */
+  async addHighlight(color: HighlightColor, editNote = false): Promise<void> {
+    const popup = this.popup;
+    const selection = popup?.selection;
+    const view = this.view;
+    const info = this.info;
+    if (!popup || !selection || selection.index === null || !view || !info) return;
+    const cfi = view.getCFI(selection.index, selection.range);
+    const style = settings.values.highlightStyle;
+    // Тот же текст выделили ещё раз — меняется цвет прежнего выделения.
+    const same = this.#byCfi(cfi);
+    try {
+      const highlight = same
+        ? await readerApi.updateHighlight(info.library, same.id, { color, style })
+        : await readerApi.addHighlight(this.ref, {
+            position: this.#prefix + cfi,
+            percent: rangeFraction(view, selection.index, selection.range),
+            color,
+            style,
+            text: selection.text,
+            note: null,
+            chapter: view.getProgressOf(selection.index, selection.range).tocItem?.label ?? null,
+          });
+      this.#sections.set(highlight.id, selection.index);
+      this.#put(highlight);
+      selection.doc.getSelection()?.removeAllRanges();
+      if (color !== settings.values.highlightColor) settings.set({ highlightColor: color });
+      this.popup = editNote ? { anchor: popup.anchor, selection: null, highlight: highlight.id, editing: true } : null;
+    } catch (err) {
+      console.error('highlight', err);
+    }
+  }
+
+  /** Меняет цвет, вид или заметку; false — не удалось. */
+  async updateHighlight(id: number, changes: HighlightChanges): Promise<boolean> {
+    const info = this.info;
+    if (!info) return false;
+    try {
+      this.#put(await readerApi.updateHighlight(info.library, id, changes));
+      // Последний выбранный цвет и вид — у следующих выделений.
+      if (changes.color && changes.color !== settings.values.highlightColor) settings.set({ highlightColor: changes.color });
+      if (changes.style && changes.style !== settings.values.highlightStyle) settings.set({ highlightStyle: changes.style });
+      return true;
+    } catch (err) {
+      console.error('highlight', err);
+      return false;
+    }
+  }
+
+  /** Новое или изменённое выделение — в список и на страницу. */
+  #put(highlight: Highlight): void {
+    this.highlights = [...this.highlights.filter((h) => h.id !== highlight.id), highlight].sort(byPosition);
+    this.#paint(highlight);
+  }
+
+  async removeHighlight(id: number): Promise<void> {
+    const info = this.info;
+    const highlight = this.highlights.find((h) => h.id === id);
+    if (!info || !highlight) return;
+    try {
+      await readerApi.removeHighlight(info.library, id);
+      this.highlights = this.highlights.filter((h) => h.id !== id);
+      this.#paint(highlight, true);
+      this.#sections.delete(id);
+      if (this.popup?.highlight === id) this.popup = null;
+    } catch (err) {
+      console.error('highlight', err);
+    }
+  }
+
+  goToHighlight = (highlight: Highlight) => {
+    const cfi = this.decode(highlight.position);
+    if (cfi) this.goTo(cfi);
+    else this.goToFraction(highlight.percent);
+  };
+
+  /** Сохраняет выделения в Markdown; путь файла или null (сохранение отменили). */
+  async exportHighlights(): Promise<string | null> {
+    const info = this.info;
+    if (!info || this.highlights.length === 0) return null;
+    return readerApi.exportHighlights(t.reader.highlights.fileName(info.title), highlightsMarkdown(info, this.highlights));
   }
 
   /** Шрифты Windows — один раз, при первом открытии настроек текста. */

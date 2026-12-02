@@ -1,5 +1,6 @@
 /** Команды ядра для читалки (src-tauri/src/reader.rs) и адреса файлов книги (book_files.rs). */
 import { invoke } from '@tauri-apps/api/core';
+import type { HighlightColor, HighlightStyle } from './highlights';
 
 export type BookFormat = 'EPUB' | 'FB2' | 'FBZ' | 'PDF' | 'MOBI' | 'AZW3' | 'AZW' | 'PRC' | 'CBZ';
 
@@ -24,6 +25,41 @@ export interface NewBookmark {
   percent: number;
   label: string | null;
   excerpt: string | null;
+}
+
+/** Выделенный в книге текст с заметкой (library/reading.rs). */
+export interface Highlight {
+  id: number;
+  /** CFI диапазона (с приставкой версии разметки, как позиция чтения). */
+  position: string;
+  /** Начало выделения в книге, 0–1. */
+  percent: number;
+  /** Имя цвета и вида (незнакомые, от новой версии программы, рисуются как жёлтая заливка). */
+  color: string;
+  style: string;
+  /** Выделенный текст; абзацы — через перевод строки. */
+  text: string;
+  note: string | null;
+  chapter: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface NewHighlight {
+  position: string;
+  percent: number;
+  color: HighlightColor;
+  style: HighlightStyle;
+  text: string;
+  note: string | null;
+  chapter: string | null;
+}
+
+/** Изменения выделения: нет поля — не менять; пустая заметка удаляет заметку. */
+export interface HighlightChanges {
+  color?: HighlightColor;
+  style?: HighlightStyle;
+  note?: string;
 }
 
 export interface ArchiveEntry {
@@ -73,6 +109,7 @@ export interface ReaderBook {
   fb2: Fb2Manifest | null;
   progress: ReadingProgress | null;
   bookmarks: Bookmark[];
+  highlights: Highlight[];
   speed: ReadingSpeed;
 }
 
@@ -134,6 +171,12 @@ export const readerApi = {
     invoke<void>('save_reading_progress', { ...ref, ...progress }),
   addBookmark: (ref: BookRef, bookmark: NewBookmark) => invoke<Bookmark>('add_bookmark', { ...ref, bookmark }),
   removeBookmark: (library: string, bookmark: number) => invoke<void>('remove_bookmark', { library, bookmark }),
+  addHighlight: (ref: BookRef, highlight: NewHighlight) => invoke<Highlight>('add_highlight', { ...ref, highlight }),
+  updateHighlight: (library: string, highlight: number, changes: HighlightChanges) =>
+    invoke<Highlight>('update_highlight', { library, highlight, changes }),
+  removeHighlight: (library: string, highlight: number) => invoke<void>('remove_highlight', { library, highlight }),
+  /** Сохраняет текст в файл .md, выбранный в окне сохранения; путь или null (сохранение отменили). */
+  exportHighlights: (fileName: string, text: string) => invoke<string | null>('export_highlights', { fileName, text }),
   saveSession: (ref: BookRef, session: SessionData) => invoke<number>('save_reading_session', { ...ref, session }),
   /** Семейства шрифтов Windows по алфавиту. */
   systemFonts: () => invoke<string[]>('system_fonts'),
