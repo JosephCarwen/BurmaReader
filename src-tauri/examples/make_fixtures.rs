@@ -38,6 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     write_pdf(&dir.join("meta.pdf"))?;
     fs::write(dir.join("broken.epub"), b"this is not a zip archive")?;
+    write_mrpro(&dir.join("moonreader.mrpro"))?;
     println!("fixtures written to {}", dir.display());
     Ok(())
 }
@@ -186,6 +187,164 @@ fn write_zip(path: &Path, name: &str, data: &[u8]) -> zip::result::ZipResult<()>
         SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
     )?;
     zip.write_all(data)?;
+    zip.finish()?;
+    Ok(())
+}
+
+/// Резервная копия Moon+ Reader Pro (.mrpro) с вымышленными книгами, устроенная как настоящая:
+/// zip, файлы внутри названы `com.flyersoft.moonreaderp/<N>.tag`, а `_names.list` — их настоящие
+/// пути по строкам (строка N — файл N.tag). База mrbooks.db — SQLite со схемой Moon+ Reader.
+fn write_mrpro(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    const PREFIX: &str = "com.flyersoft.moonreaderp/";
+    const FB2: &str = "/sdcard/Книги/Иванов_Тихий_сад.fb2.zip";
+    const EPUB: &str = "/sdcard/Книги/Smith - North Wind.epub";
+    const PDF: &str = "/sdcard/Download/Справочник.pdf";
+
+    let names = [
+        "shared_prefs/positions10.xml",
+        "shared_prefs/theme_Night Theme.xml",
+        "databases/mrbooks.db",
+    ];
+
+    // Позиции: книга — «глава@часть#смещение:процент%»; PDF — «масштаб#x:y@false*страница»,
+    // ключ PDF записан с повтором расширения («.pdfpdf»), ключи в нижнем регистре.
+    let positions = format!(
+        "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    \
+         <string name=\"{}\">3@0#1520:42.5%</string>\n    \
+         <string name=\"{}\">0@0#0:100%</string>\n    \
+         <string name=\"{}pdf\">1.2736912#38.821663:842.161@false*12</string>\n</map>\n",
+        FB2.to_lowercase(),
+        EPUB.to_lowercase(),
+        PDF.to_lowercase()
+    );
+    let theme = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    \
+                 <int name=\"fontColor\" value=\"-5592406\" />\n    \
+                 <int name=\"backgroundColor\" value=\"-16777216\" />\n</map>\n";
+
+    let db_path = std::env::temp_dir().join(format!("burma-mrbooks-{}.db", std::process::id()));
+    let _ = fs::remove_file(&db_path);
+    {
+        let db = rusqlite::Connection::open(&db_path)?;
+        db.execute_batch(
+            "CREATE TABLE android_metadata (locale TEXT);
+             INSERT INTO android_metadata VALUES ('ru_RU');
+             CREATE TABLE books (_id integer primary key autoincrement, book text, filename text, lowerFilename text, author text, description text, category text, thumbFile text, coverFile text, addTime text, favorite text, downloadUrl text, rate text, bak1 text, bak2 text);
+             CREATE TABLE notes (_id integer primary key autoincrement, book text, filename text, lowerFilename text, lastChapter NUMERIC, lastSplitIndex NUMERIC, lastPosition NUMERIC, highlightLength NUMERIC, highlightColor NUMERIC, time NUMERIC, bookmark text, note text, original text, underline NUMERIC, strikethrough NUMERIC, bak text);
+             CREATE TABLE statistics (_id integer primary key autoincrement, filename text, usedTime NUMERIC, readWords NUMERIC, dates text);
+             CREATE TABLE tmpbooks (_id integer primary key autoincrement, book text, filename text, lowerFilename text, author text, description text, category text, thumbFile text, coverFile text, addTime text, favorite text, downloadUrl text, rate text, bak1 text, bak2 text);
+             CREATE TABLE covers2 (_id integer primary key autoincrement, filename text, cover text);",
+        )?;
+        // addTime — мс Unix строкой; favorite и rate — строки ('' или '0', если не заданы).
+        let books: [(&str, &str, &str, &str, &str, &str); 3] = [
+            (
+                "Тихий сад",
+                FB2,
+                "Иван Иванов",
+                "Повесть о саде.",
+                "Проза",
+                "1764000000000",
+            ),
+            ("North Wind", EPUB, "John Smith", "", "", "1764100000000"),
+            ("Справочник", PDF, "", "", "", "1764200000000"),
+        ];
+        for (title, file, author, description, category, added) in books {
+            db.execute(
+                "INSERT INTO books (book, filename, lowerFilename, author, description, category, thumbFile,
+                                    coverFile, addTime, favorite, downloadUrl, rate, bak1, bak2)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', '', ?7, '', '', '0', '', '')",
+                rusqlite::params![title, file, file.to_lowercase(), author, description, category, added],
+            )?;
+        }
+        // Выделения: глава, часть, смещение и длина в тексте главы; цвет — ARGB как знаковое int;
+        // time — мс Unix; bookmark пустой у выделения; original — выделенный текст.
+        // (книга, файл, глава, смещение, длина, цвет, заметка, выделенный текст)
+        type Note<'a> = (&'a str, &'a str, i64, i64, i64, i64, &'a str, &'a str);
+        let notes: [Note<'_>; 3] = [
+            (
+                "Тихий сад",
+                FB2,
+                1,
+                120,
+                24,
+                1_996_532_479,
+                "",
+                "В саду было тихо и светло",
+            ),
+            (
+                "Тихий сад",
+                FB2,
+                3,
+                468,
+                17,
+                -3_368_512,
+                "Запомнить",
+                "Ветер шумел в липах",
+            ),
+            (
+                "North Wind",
+                EPUB,
+                0,
+                170,
+                19,
+                -16_711_936,
+                "",
+                "The north wind blew",
+            ),
+        ];
+        for (n, (title, file, chapter, position, length, color, note, original)) in
+            notes.into_iter().enumerate()
+        {
+            db.execute(
+                "INSERT INTO notes (book, filename, lowerFilename, lastChapter, lastSplitIndex, lastPosition,
+                                    highlightLength, highlightColor, time, bookmark, note, original,
+                                    underline, strikethrough, bak)
+                 VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, '', ?9, ?10, 0, 0, '0')",
+                rusqlite::params![
+                    title,
+                    file,
+                    file.to_lowercase(),
+                    chapter,
+                    position,
+                    length,
+                    color,
+                    1_764_500_000_000_i64 + i64::try_from(n)? * 60_000,
+                    note,
+                    original
+                ],
+            )?;
+        }
+        // Статистика: usedTime — мс, readWords — слова; dates — строки «день|мс@слов #процент%»,
+        // день — номер дня от 1970-01-01.
+        let stats: [(&str, i64, i64, &str); 2] = [
+            (
+                FB2,
+                5_400_000,
+                9_000,
+                "20420|1800000@3000 #12.0%\n20421|2400000@4000 #30.5%\n20423|1200000@2000 #42.5%\n",
+            ),
+            (EPUB, 600_000, 1_200, "20425|600000@1200 #100.0%\n"),
+        ];
+        for (file, used, words, dates) in stats {
+            db.execute(
+                "INSERT INTO statistics (filename, usedTime, readWords, dates) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![file, used, words, dates],
+            )?;
+        }
+    }
+    let db_bytes = fs::read(&db_path)?;
+    let _ = fs::remove_file(&db_path);
+
+    let contents: [&[u8]; 3] = [positions.as_bytes(), theme.as_bytes(), &db_bytes];
+    let mut zip = ZipWriter::new(File::create(path)?);
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for (n, data) in contents.iter().enumerate() {
+        zip.start_file(format!("{PREFIX}{}.tag", n + 1), options)?;
+        zip.write_all(data)?;
+    }
+    zip.start_file(format!("{PREFIX}_names.list"), options)?;
+    for name in names {
+        writeln!(zip, "{PREFIX}{name}")?;
+    }
     zip.finish()?;
     Ok(())
 }
