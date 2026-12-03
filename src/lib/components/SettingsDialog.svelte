@@ -8,6 +8,7 @@
     api,
     events,
     isApiError,
+    type DeviceOptions,
     type DictionariesInfo,
     type DictionariesProgress,
     type DictionaryInfo,
@@ -190,6 +191,26 @@
     const pending = watchPending;
     watchPending = null;
     if (pending) await updateWatch(() => api.addWatchFolder(pending.folder, existing));
+  }
+
+  // --- Отправка на устройство ---
+  let deviceOptions = $state<DeviceOptions | null>(null);
+  let deviceError = $state<string | null>(null);
+
+  onMount(() => {
+    api
+      .deviceOptions()
+      .then((options) => (deviceOptions = options))
+      .catch((err) => (deviceError = errorText(err)));
+  });
+
+  async function setEmbed(embedMetadata: boolean) {
+    try {
+      deviceOptions = await api.setDeviceOptions({ embedMetadata });
+      deviceError = null;
+    } catch (err) {
+      deviceError = errorText(err);
+    }
   }
 
   async function applyTemplate() {
@@ -445,6 +466,23 @@
 
     <ServerSettings />
 
+    <fieldset>
+      <legend>{t.settings.devices.title}</legend>
+      <label class="option">
+        <input
+          type="checkbox"
+          checked={deviceOptions?.embedMetadata ?? true}
+          disabled={!deviceOptions}
+          onchange={(e) => setEmbed(e.currentTarget.checked)}
+        />
+        {t.settings.devices.embed}
+      </label>
+      {#if deviceError}
+        <p class="note error">{deviceError}</p>
+      {/if}
+      <p class="muted note">{t.settings.devices.hint}</p>
+    </fieldset>
+
     <footer>
       <button class="button primary">{t.settings.close}</button>
     </footer>
@@ -629,6 +667,13 @@
     align-items: center;
     gap: 6px;
     margin-top: 10px;
+  }
+
+  .option {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    clear: both;
   }
 
   .dict-progress {

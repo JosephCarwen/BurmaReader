@@ -1,18 +1,23 @@
 //! Отправка книг на устройство: лучший формат для устройства, имена файлов, проверка места,
 //! запись. Файлы ложатся в одну папку под теми же именами, что в библиотеке (по имени файла
 //! синхронизация позиций MoonReader узнаёт книгу); тот же файл того же размера не пишется снова.
+//! В копии EPUB и FB2 вписываются метаданные и обложка библиотеки (formats::embed); такая копия
+//! та же, если на устройстве файл того размера, что записали в прошлый раз, а отпечаток
+//! метаданных, файла книги и обложки не изменился (таблица device_files).
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{self, Read};
-use std::path::PathBuf;
+use std::io::{self, Cursor, Read};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 use serde::Serialize;
 
 use super::{Device, Location, drive};
 use crate::error::{Error, Result};
 use crate::formats::Format;
+use crate::formats::embed::{self, CoverImage, Metadata};
 use crate::library::Library;
 use crate::library::edit::Tick;
 
@@ -66,13 +71,139 @@ pub fn pump(
     }
 }
 
+/// Сколько готовых копий с метаданными держать в памяти до записи; остальные собираются заново.
+const KEEP_BYTES: u64 = 128 << 20;
+
+/// Версия копий с метаданными: увеличить, когда formats::embed начинает писать книги иначе, —
+/// иначе на устройствах останутся прежние копии, пока не изменятся метаданные книг.
+const EMBED_VERSION: u32 = 1;
+
 /// Файл книги к отправке.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planned {
     pub source: PathBuf,
     /// Имя на устройстве.
     pub name: String,
+    /// Размер файла в библиотеке.
     pub size: u64,
+    /// Копия с метаданными библиотеки (None — файл уходит как есть).
+    pub embed: Option<Embed>,
+}
+
+/// Копия книги с метаданными библиотеки (EPUB, FB2, FB2.ZIP).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Embed {
+    pub format: Format,
+    pub meta: Metadata,
+    /// Обложка в папке книги.
+    pub cover: Option<PathBuf>,
+    /// Отпечаток копии: метаданные, файл книги и обложка (размер и время изменения).
+    pub stamp: u64,
+}
+
+impl Embed {
+    /// Копия файла книги `source` с метаданными.
+    pub fn produce(&self, source: &Path) -> Result<Vec<u8>> {
+        let cover = self
+            .cover
+            .as_ref()
+            .and_then(|path| fs::read(path).ok())
+            .and_then(CoverImage::new);
+        let cover = cover.as_ref();
+        match self.format {
+            Format::Epub => embed::epub(source, &self.meta, cover),
+            Format::Fb2 => embed::fb2(&fs::read(source)?, &self.meta, cover),
+            Format::Fbz => embed::fbz(source, &self.meta, cover),
+            _ => Err(Error::UnsupportedFormat),
+        }
+    }
+}
+
+/// Метаданные книги для копии и её отпечаток.
+fn embed_for(
+    conn: &Connection,
+    lib: &Library,
+    id: i64,
+    format: Format,
+    file: &fs::Metadata,
+) -> Result<Embed> {
+    let (mut meta, path, cover): (Metadata, String, Option<String>) = conn
+        .prepare_cached(
+            "SELECT b.title, s.name, b.series_index, b.rating, b.description, b.publisher,
+                    b.language, b.published, b.isbn, b.path, c.file_name
+             FROM books b
+             LEFT JOIN series s ON s.id = b.series_id
+             LEFT JOIN covers c ON c.book_id = b.id
+             WHERE b.id = ?1",
+        )?
+        .query_row([id], |r| {
+            Ok((
+                Metadata {
+                    title: r.get(0)?,
+                    series: r.get(1)?,
+                    series_index: r.get(2)?,
+                    rating: r.get(3)?,
+                    description: r.get(4)?,
+                    publisher: r.get(5)?,
+                    language: r.get(6)?,
+                    published: r.get(7)?,
+                    isbn: r.get(8)?,
+                    ..Metadata::default()
+                },
+                r.get(9)?,
+                r.get(10)?,
+            ))
+        })?;
+    meta.authors = conn
+        .prepare_cached(
+            "SELECT a.name, a.sort FROM book_authors ba JOIN authors a ON a.id = ba.author_id
+             WHERE ba.book_id = ?1 ORDER BY ba.position",
+        )?
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    meta.tags = conn
+        .prepare_cached(
+            "SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id
+             WHERE bt.book_id = ?1 ORDER BY t.sort",
+        )?
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let cover = cover.map(|name| lib.book_dir(&path).join(name));
+    let cover_file = cover.as_ref().and_then(|c| fs::metadata(c).ok());
+    let stamp = stamp(format, &meta, file, cover_file.as_ref());
+    Ok(Embed {
+        format,
+        meta,
+        cover,
+        stamp,
+    })
+}
+
+/// Отпечаток копии с метаданными: версия копий, формат, метаданные, размер и время изменения
+/// файла книги и обложки. FNV-1a: отпечаток хранится в базе, он не должен зависеть от версии Rust.
+fn stamp(
+    format: Format,
+    meta: &Metadata,
+    file: &fs::Metadata,
+    cover: Option<&fs::Metadata>,
+) -> u64 {
+    let version = |m: &fs::Metadata| {
+        let modified = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        (m.len(), modified)
+    };
+    let key = format!(
+        "{EMBED_VERSION}|{}|{:?}|{:?}|{meta:?}",
+        format.code(),
+        version(file),
+        cover.map(version)
+    );
+    key.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, b| {
+        (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 #[derive(Debug, Default)]
@@ -98,8 +229,15 @@ fn numbered(name: &str, extension: &str, id: i64) -> String {
 }
 
 /// Что отправлять: у каждой книги — первый из `formats`, что у неё есть; имя файла — как
-/// в библиотеке, а если оно уже занято другой книгой из этих — с номером книги.
-pub fn plan(conn: &Connection, lib: &Library, ids: &[i64], formats: &[Format]) -> Result<Plan> {
+/// в библиотеке, а если оно уже занято другой книгой из этих — с номером книги. `embed` —
+/// вписывать в копии EPUB и FB2 метаданные библиотеки.
+pub fn plan(
+    conn: &Connection,
+    lib: &Library,
+    ids: &[i64],
+    formats: &[Format],
+    embed: bool,
+) -> Result<Plan> {
     let mut stmt = conn.prepare_cached(
         "SELECT b.path, f.format, f.file_name FROM books b
          JOIN formats f ON f.book_id = b.id WHERE b.id = ?1",
@@ -121,7 +259,7 @@ pub fn plan(conn: &Connection, lib: &Library, ids: &[i64], formats: &[Format]) -
             continue;
         };
         let source = lib.book_dir(path).join(file);
-        let Ok(meta) = fs::metadata(&source) else {
+        let Ok(info) = fs::metadata(&source) else {
             plan.missing += 1;
             continue;
         };
@@ -130,10 +268,16 @@ pub fn plan(conn: &Connection, lib: &Library, ids: &[i64], formats: &[Format]) -
             name = numbered(&name, format.extension(), id);
             names.insert(name.to_lowercase());
         }
+        let embed = if embed && matches!(format, Format::Epub | Format::Fb2 | Format::Fbz) {
+            Some(embed_for(conn, lib, id, format, &info)?)
+        } else {
+            None
+        };
         plan.books.push(Planned {
             source,
             name,
-            size: meta.len(),
+            size: info.len(),
+            embed,
         });
     }
     Ok(plan)
@@ -147,24 +291,83 @@ pub struct Transferred {
     pub bytes: u64,
 }
 
-/// Пишет книги в `target`: те же файлы того же размера пропускает, прежде чем писать —
-/// проверяет место. `tick(байт записано, байт всего)`; ошибка (отмена) останавливает отправку.
-pub fn transfer(target: &mut dyn Target, books: &[Planned], tick: Tick<'_>) -> Result<Transferred> {
+/// Копии с метаданными, записанные раньше в папку: имя в нижнем регистре → размер и отпечаток.
+pub type Sent = HashMap<String, (u64, u64)>;
+
+/// Записанная копия с метаданными: имя в нижнем регистре, размер и отпечаток.
+pub type Record = (String, u64, u64);
+
+/// Что писать: файл библиотеки, готовую копию или копию, которую надо собрать снова.
+enum Data {
+    File,
+    Bytes(Vec<u8>),
+    Again,
+}
+
+struct Todo<'a> {
+    book: &'a Planned,
+    size: u64,
+    data: Data,
+    /// Отпечаток копии с метаданными (None — файл библиотеки).
+    stamp: Option<u64>,
+}
+
+/// Пишет книги в `target`: те же файлы пропускает, прежде чем писать — проверяет место.
+/// `sent` — копии с метаданными, записанные сюда раньше; записанные теперь добавляются
+/// в `written` (и при ошибке посреди отправки). `tick(байт записано, байт всего)`; ошибка
+/// (отмена) останавливает отправку.
+pub fn transfer(
+    target: &mut dyn Target,
+    books: &[Planned],
+    sent: &Sent,
+    written: &mut Vec<Record>,
+    tick: Tick<'_>,
+) -> Result<Transferred> {
     let existing = target.existing()?;
     let mut result = Transferred::default();
     let mut todo = Vec::new();
     let mut replaced = 0u64;
+    let mut kept = 0u64;
     for book in books {
-        match existing.get(&book.name.to_lowercase()) {
-            Some(&size) if size == book.size => result.already += 1,
-            Some(&size) => {
-                replaced += size;
-                todo.push(book);
+        let key = book.name.to_lowercase();
+        let on_device = existing.get(&key).copied();
+        let mut item = Todo {
+            book,
+            size: book.size,
+            data: Data::File,
+            stamp: None,
+        };
+        if let Some(embed) = &book.embed {
+            if let Some(size) = on_device
+                && sent.get(&key) == Some(&(size, embed.stamp))
+            {
+                result.already += 1;
+                continue;
             }
-            None => todo.push(book),
+            // Копию не удалось собрать (книгу не разобрать) — уходит файл как есть.
+            if let Ok(bytes) = embed.produce(&book.source) {
+                item.size = bytes.len() as u64;
+                item.stamp = Some(embed.stamp);
+                item.data = if kept + item.size <= KEEP_BYTES {
+                    kept += item.size;
+                    Data::Bytes(bytes)
+                } else {
+                    Data::Again
+                };
+            }
+            // Копии собираются до записи: между ними — проверка отмены.
+            tick(0, 0)?;
+        }
+        match on_device {
+            Some(size) if size == item.size && item.stamp.is_none() => result.already += 1,
+            Some(size) => {
+                replaced += size;
+                todo.push(item);
+            }
+            None => todo.push(item),
         }
     }
-    let total: u64 = todo.iter().map(|b| b.size).sum();
+    let total: u64 = todo.iter().map(|t| t.size).sum();
     if let Some(free) = target.free_space()
         && total > free + replaced
     {
@@ -172,20 +375,37 @@ pub fn transfer(target: &mut dyn Target, books: &[Planned], tick: Tick<'_>) -> R
     }
     tick(0, total)?;
     let mut done = 0u64;
-    for book in todo {
+    for item in todo {
         let start = done;
-        done += book.size;
-        let Ok(mut file) = File::open(&book.source) else {
-            result.failed += 1;
-            continue;
+        done += item.size;
+        let book = item.book;
+        let mut data: Box<dyn Read> = match item.data {
+            Data::Bytes(bytes) => Box::new(Cursor::new(bytes)),
+            Data::Again => match book.embed.as_ref().map(|e| e.produce(&book.source)) {
+                Some(Ok(bytes)) if bytes.len() as u64 == item.size => Box::new(Cursor::new(bytes)),
+                _ => {
+                    result.failed += 1;
+                    continue;
+                }
+            },
+            Data::File => match File::open(&book.source) {
+                Ok(file) => Box::new(file),
+                Err(_) => {
+                    result.failed += 1;
+                    continue;
+                }
+            },
         };
-        let written = target.write(&book.name, book.size, &mut file, &mut |n| {
+        let outcome = target.write(&book.name, item.size, &mut *data, &mut |n| {
             tick((start + n).min(done), total)
         });
-        match written {
+        match outcome {
             Ok(()) => {
                 result.sent += 1;
-                result.bytes += book.size;
+                result.bytes += item.size;
+                if let Some(stamp) = item.stamp {
+                    written.push((book.name.to_lowercase(), item.size, stamp));
+                }
             }
             Err(e @ (Error::Cancelled | Error::DeviceGone | Error::DeviceFull(_))) => {
                 return Err(e);
@@ -195,6 +415,53 @@ pub fn transfer(target: &mut dyn Target, books: &[Planned], tick: Tick<'_>) -> R
         tick(done, total)?;
     }
     Ok(result)
+}
+
+/// Папка на устройстве в учёте копий: id устройства, хранилище, папка в нижнем регистре.
+struct Place<'a> {
+    device: &'a str,
+    storage: &'a str,
+    folder: String,
+}
+
+fn load_sent(conn: &Connection, place: &Place<'_>) -> Result<Sent> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT name, size, stamp FROM device_files
+         WHERE device = ?1 AND storage = ?2 AND folder = ?3",
+    )?;
+    let rows = stmt.query_map(params![place.device, place.storage, place.folder], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            (r.get::<_, i64>(1)? as u64, r.get::<_, i64>(2)? as u64),
+        ))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn save_sent(conn: &Connection, place: &Place<'_>, written: &[Record]) -> Result<()> {
+    // Учёт копий — не главное: занятая база не держит отправку дольше пары секунд.
+    conn.busy_timeout(Duration::from_secs(2))?;
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO device_files (device, storage, folder, name, size, stamp)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (device, storage, folder, name)
+             DO UPDATE SET size = excluded.size, stamp = excluded.stamp",
+        )?;
+        for (name, size, stamp) in written {
+            stmt.execute(params![
+                place.device,
+                place.storage,
+                place.folder,
+                name,
+                *size as i64,
+                *stamp as i64
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 /// Итог отправки для интерфейса.
@@ -214,16 +481,26 @@ pub struct SendResult {
     pub bytes: u64,
 }
 
-/// Отправляет книги `ids` на устройство с id `device` в папку `folder` хранилища `storage`.
+/// Отправляет книги `ids` на устройство с id `device` в папку `folder` хранилища `storage`;
+/// `embed` — вписывать в копии EPUB и FB2 метаданные и обложку библиотеки.
 pub fn run(
     lib: &Library,
     ids: &[i64],
     device: &str,
     storage: &str,
     folder: &str,
+    embed: bool,
     tick: Progress<'_>,
 ) -> Result<SendResult> {
-    send_to(lib, ids, &super::locate(device)?, storage, folder, tick)
+    send_to(
+        lib,
+        ids,
+        &super::locate(device)?,
+        storage,
+        folder,
+        embed,
+        tick,
+    )
 }
 
 /// Отправляет книги `ids` на устройство `device`.
@@ -233,29 +510,43 @@ pub fn send_to(
     device: &Device,
     storage: &str,
     folder: &str,
+    embed: bool,
     tick: Progress<'_>,
 ) -> Result<SendResult> {
-    let plan = plan(&lib.connect()?, lib, ids, &device.kind.formats())?;
+    let conn = lib.connect()?;
+    let plan = plan(&conn, lib, ids, &device.kind.formats(), embed)?;
+    let place = Place {
+        device: &device.id,
+        storage,
+        folder: folder.to_lowercase(),
+    };
+    let sent = if embed {
+        load_sent(&conn, &place)?
+    } else {
+        Sent::new()
+    };
+    let mut written = Vec::new();
     let done = if plan.books.is_empty() {
-        Transferred::default()
+        Ok(Transferred::default())
     } else {
         match &device.location {
-            Location::Dir(root) => transfer(
-                &mut drive::DirTarget::open(root, folder)?,
-                &plan.books,
-                tick,
-            )?,
+            Location::Dir(root) => drive::DirTarget::open(root, folder).and_then(|mut target| {
+                transfer(&mut target, &plan.books, &sent, &mut written, tick)
+            }),
             #[cfg(windows)]
             Location::Mtp(pnp) => super::mtp::send(pnp, storage, folder, |target| {
-                transfer(target, &plan.books, tick)
-            })?,
+                transfer(target, &plan.books, &sent, &mut written, tick)
+            }),
             #[cfg(not(windows))]
-            Location::Mtp(_) => {
-                let _ = storage;
-                return Err(Error::DeviceGone);
-            }
+            Location::Mtp(_) => Err(Error::DeviceGone),
         }
     };
+    // Записанные копии запоминаются и после отмены. Не запомнились (база занята) —
+    // в следующий раз они просто запишутся снова.
+    if !written.is_empty() {
+        let _ = save_sent(&conn, &place, &written);
+    }
+    let done = done?;
     Ok(SendResult {
         device: device.label(),
         sent: done.sent,
@@ -337,6 +628,7 @@ mod tests {
                 source,
                 name: name.to_string(),
                 size: text.len() as u64,
+                embed: None,
             }
         };
         let books = vec![
@@ -348,10 +640,16 @@ mod tests {
         device.files.insert("A.EPUB".into(), b"aaaa".to_vec());
         device.files.insert("b.epub".into(), b"old".to_vec());
         let mut ticks = Vec::new();
-        let r = transfer(&mut device, &books, &mut |done, total| {
-            ticks.push((done, total));
-            Ok(())
-        })
+        let r = transfer(
+            &mut device,
+            &books,
+            &Sent::new(),
+            &mut Vec::new(),
+            &mut |done, total| {
+                ticks.push((done, total));
+                Ok(())
+            },
+        )
         .unwrap();
         assert_eq!(
             r,
@@ -372,15 +670,28 @@ mod tests {
             free: Some(7),
             ..Memory::default()
         };
-        let err = transfer(&mut small, &books, &mut |_, _| Ok(())).unwrap_err();
+        let err = transfer(
+            &mut small,
+            &books,
+            &Sent::new(),
+            &mut Vec::new(),
+            &mut |_, _| Ok(()),
+        )
+        .unwrap_err();
         assert!(matches!(err, Error::DeviceFull(5)), "{err:?}");
         assert!(small.files.is_empty());
         small.files.insert("b.epub".into(), b"old".to_vec());
         small.free = Some(9);
         assert_eq!(
-            transfer(&mut small, &books, &mut |_, _| Ok(()))
-                .unwrap()
-                .sent,
+            transfer(
+                &mut small,
+                &books,
+                &Sent::new(),
+                &mut Vec::new(),
+                &mut |_, _| Ok(())
+            )
+            .unwrap()
+            .sent,
             3
         );
 
@@ -391,18 +702,31 @@ mod tests {
         };
         let mut gone = books.clone();
         gone[2].source = dir.path().join("нет.pdf");
-        let r = transfer(&mut picky, &gone, &mut |_, _| Ok(())).unwrap();
+        let r = transfer(
+            &mut picky,
+            &gone,
+            &Sent::new(),
+            &mut Vec::new(),
+            &mut |_, _| Ok(()),
+        )
+        .unwrap();
         assert_eq!((r.sent, r.failed), (1, 2));
 
         // Отмена посреди файла: файла нет.
         let mut cancelled = Memory::default();
-        let err = transfer(&mut cancelled, &books, &mut |done, _| {
-            if done > 5 {
-                Err(Error::Cancelled)
-            } else {
-                Ok(())
-            }
-        })
+        let err = transfer(
+            &mut cancelled,
+            &books,
+            &Sent::new(),
+            &mut Vec::new(),
+            &mut |done, _| {
+                if done > 5 {
+                    Err(Error::Cancelled)
+                } else {
+                    Ok(())
+                }
+            },
+        )
         .unwrap_err();
         assert!(matches!(err, Error::Cancelled));
         assert!(!cancelled.files.contains_key("b.epub"));

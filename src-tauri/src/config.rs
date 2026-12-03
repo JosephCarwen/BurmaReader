@@ -24,11 +24,22 @@ pub struct Settings {
 }
 
 /// Отправка на устройство (crate::device).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DeviceSettings {
     /// Куда отправлять, по id устройства.
     pub targets: BTreeMap<String, DeviceTarget>,
+    /// Вписывать в копии EPUB и FB2 метаданные и обложку библиотеки.
+    pub embed_metadata: bool,
+}
+
+impl Default for DeviceSettings {
+    fn default() -> Self {
+        Self {
+            targets: BTreeMap::new(),
+            embed_metadata: true,
+        }
+    }
 }
 
 /// Хранилище и папка на устройстве.

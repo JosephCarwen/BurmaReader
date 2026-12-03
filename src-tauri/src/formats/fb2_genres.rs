@@ -120,3 +120,12 @@ pub fn name(code: &str) -> Option<&'static str> {
     let code = code.trim().to_ascii_lowercase();
     GENRES.iter().find(|(c, _)| *c == code).map(|(_, n)| *n)
 }
+
+/// Код жанра FB2 по названию (обратное к `name`) или `None`.
+pub fn code(name: &str) -> Option<&'static str> {
+    let key = crate::library::sort::fold(name.trim());
+    GENRES
+        .iter()
+        .find(|(_, n)| crate::library::sort::fold(n) == key)
+        .map(|(c, _)| *c)
+}

@@ -40,15 +40,15 @@ pub fn parse_zip(path: &Path) -> Result<ParsedBook> {
 }
 
 #[derive(Default)]
-struct AuthorParts {
-    first: String,
-    middle: String,
-    last: String,
-    nick: String,
+pub(super) struct AuthorParts {
+    pub(super) first: String,
+    pub(super) middle: String,
+    pub(super) last: String,
+    pub(super) nick: String,
 }
 
 impl AuthorParts {
-    fn into_author(self) -> Option<Author> {
+    pub(super) fn into_author(self) -> Option<Author> {
         let given = text::clean(&format!("{} {}", self.first, self.middle));
         let last = text::clean(&self.last);
         let name = text::clean(&format!("{given} {last}"));
@@ -298,7 +298,7 @@ fn store(
 }
 
 /// Текст аннотации: строки → абзацы, разделённые пустой строкой.
-fn paragraphs(raw: &str) -> String {
+pub(super) fn paragraphs(raw: &str) -> String {
     raw.split('\n')
         .map(text::clean)
         .filter(|p| !p.is_empty())

@@ -582,6 +582,12 @@ export interface SendResult {
   bytes: number;
 }
 
+/** Настройки отправки на устройство. */
+export interface DeviceOptions {
+  /** Вписывать в копии EPUB и FB2 метаданные и обложку из библиотеки. */
+  embedMetadata: boolean;
+}
+
 export interface OnlineSettings {
   disabled: OnlineSource[];
   /** Свой каталог OPDS; пусто — нет. */
@@ -704,6 +710,8 @@ export const api = {
   /** Отправка фоновым заданием (итог — SendResult). */
   sendToDevice: (ids: number[], device: string, storage: string, folder: string) =>
     invoke<number>('send_to_device', { ids, device, storage, folder }),
+  deviceOptions: () => invoke<DeviceOptions>('device_options'),
+  setDeviceOptions: (options: DeviceOptions) => invoke<DeviceOptions>('set_device_options', { options }),
   setOnlineSettings: (settings: OnlineSettings) => invoke<OnlineSettings>('set_online_settings', { settings }),
   watchSettings: () => invoke<WatchSettings>('watch_settings'),
   countWatchFiles: (folder: string) => invoke<number>('count_watch_files', { folder }),

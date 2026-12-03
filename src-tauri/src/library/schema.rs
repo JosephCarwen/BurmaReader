@@ -22,6 +22,7 @@ const MIGRATIONS: &[Migration] = &[
     migration_11,
     migration_12,
     migration_13,
+    migration_14,
 ];
 
 fn migration_1(tx: &Transaction<'_>) -> Result<()> {
@@ -86,6 +87,11 @@ fn migration_12(tx: &Transaction<'_>) -> Result<()> {
 
 fn migration_13(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(MIGRATION_13)?;
+    Ok(())
+}
+
+fn migration_14(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(MIGRATION_14)?;
     Ok(())
 }
 
@@ -453,6 +459,23 @@ CREATE TABLE dav_files (
 CREATE INDEX dav_files_parent ON dav_files(parent);
 CREATE INDEX dav_files_book ON dav_files(book_id);
 ALTER TABLE reading_progress ADD COLUMN moon TEXT;
+";
+
+/// Этап 7: отправка на устройство (device::send). Копии EPUB и FB2 с метаданными библиотеки,
+/// записанные на устройства: device — id устройства, storage — хранилище MTP (у диска пусто),
+/// folder и name — папка и имя файла в нижнем регистре; size — размер копии, stamp — отпечаток
+/// метаданных, файла книги и обложки. Копия на устройстве та же, если размер файла тот же,
+/// а отпечаток не изменился.
+const MIGRATION_14: &str = r"
+CREATE TABLE device_files (
+    device TEXT NOT NULL,
+    storage TEXT NOT NULL,
+    folder TEXT NOT NULL,
+    name TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    stamp INTEGER NOT NULL,
+    PRIMARY KEY (device, storage, folder, name)
+) WITHOUT ROWID;
 ";
 
 /// Приводит схему к последней версии.

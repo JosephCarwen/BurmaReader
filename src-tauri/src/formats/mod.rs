@@ -1,6 +1,7 @@
 //! Разбор книг: метаданные и обложка.
 
 pub mod cbz;
+pub mod embed;
 pub mod epub;
 pub mod fb2;
 mod fb2_genres;

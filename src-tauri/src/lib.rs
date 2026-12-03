@@ -129,6 +129,8 @@ pub fn run() {
             device::device_folders,
             device::set_device_target,
             device::send_to_device,
+            device::device_options,
+            device::set_device_options,
         ])
         .on_window_event(|window, event| {
             memory::on_window_event(window, event);

@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
 pub use crate::config::{DeviceSettings, DeviceTarget};
@@ -323,6 +323,29 @@ pub fn set_device_target(
     Ok(folder)
 }
 
+/// Настройки отправки для окна настроек.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceOptions {
+    pub embed_metadata: bool,
+}
+
+#[tauri::command]
+pub fn device_options(state: State<'_, AppState>) -> DeviceOptions {
+    DeviceOptions {
+        embed_metadata: state.settings().devices.embed_metadata,
+    }
+}
+
+#[tauri::command]
+pub fn set_device_options(
+    state: State<'_, AppState>,
+    options: DeviceOptions,
+) -> Result<DeviceOptions> {
+    state.update_settings(|s| s.devices.embed_metadata = options.embed_metadata)?;
+    Ok(device_options(state))
+}
+
 /// Отправка книг фоновым заданием (итог — SendResult).
 #[tauri::command]
 pub fn send_to_device(
@@ -340,8 +363,10 @@ pub fn send_to_device(
         folder: folder.clone(),
     };
     let key = device.clone();
+    let mut embed = true;
     state.update_settings(|s| {
         s.devices.targets.insert(key, target);
+        embed = s.devices.embed_metadata;
     })?;
     state.device_jobs.submit(
         Arc::new(SendReporter(app)),
@@ -353,6 +378,7 @@ pub fn send_to_device(
                 &device,
                 &storage,
                 &folder,
+                embed,
                 &mut |done, total| job.progress(done, total),
             )?;
             serde_json::to_value(result).map_err(|e| Error::Other(e.to_string()))

@@ -44,11 +44,15 @@ pub fn push_ref(out: &mut String, r: &BytesRef<'_>) {
 
 /// Байты XML → строка: BOM, объявленная кодировка (часто windows-1251 в FB2), иначе UTF-8.
 pub fn decode(bytes: &[u8]) -> String {
+    decode_detect(bytes).0
+}
+
+/// Как `decode`, и ещё кодировка, которой записан файл (`None` — объявлен UTF-8 или ничего,
+/// а байты не UTF-8: прочитаны как windows-1251).
+pub(super) fn decode_detect(bytes: &[u8]) -> (String, Option<&'static encoding_rs::Encoding>) {
     if let Some((encoding, bom_len)) = encoding_rs::Encoding::for_bom(bytes) {
-        return encoding
-            .decode_without_bom_handling(&bytes[bom_len..])
-            .0
-            .into_owned();
+        let text = encoding.decode_without_bom_handling(&bytes[bom_len..]).0;
+        return (text.into_owned(), Some(encoding));
     }
     let head = &bytes[..bytes.len().min(256)];
     let declared = declared_encoding(head)
@@ -56,19 +60,22 @@ pub fn decode(bytes: &[u8]) -> String {
     let encoding = declared.unwrap_or(encoding_rs::UTF_8);
     if encoding == encoding_rs::UTF_8 {
         match std::str::from_utf8(bytes) {
-            Ok(s) => s.to_string(),
+            Ok(s) => (s.to_string(), Some(encoding)),
             // Неверный UTF-8 в русских книгах — почти всегда windows-1251 без объявления.
-            Err(_) => encoding_rs::WINDOWS_1251
-                .decode_without_bom_handling(bytes)
-                .0
-                .into_owned(),
+            Err(_) => {
+                let text = encoding_rs::WINDOWS_1251
+                    .decode_without_bom_handling(bytes)
+                    .0;
+                (text.into_owned(), None)
+            }
         }
     } else {
-        encoding.decode_without_bom_handling(bytes).0.into_owned()
+        let text = encoding.decode_without_bom_handling(bytes).0;
+        (text.into_owned(), Some(encoding))
     }
 }
 
-fn declared_encoding(head: &[u8]) -> Option<String> {
+pub(super) fn declared_encoding(head: &[u8]) -> Option<String> {
     let head = String::from_utf8_lossy(head);
     let decl_end = head.find("?>")?;
     let decl = &head[..decl_end];

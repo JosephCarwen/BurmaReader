@@ -36,25 +36,26 @@ pub fn parse_archive<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<ParsedBo
     })
 }
 
+/// Номер файла в архиве; имя ищется сначала точно, затем без учёта регистра.
+pub(crate) fn entry_index<R: Read + Seek>(zip: &ZipArchive<R>, name: &str) -> Option<usize> {
+    zip.index_for_name(name).or_else(|| {
+        let lower = name.to_lowercase();
+        (0..zip.len()).find(|&i| {
+            zip.name_for_index(i)
+                .and_then(Result::ok)
+                .is_some_and(|n| n.to_lowercase() == lower)
+        })
+    })
+}
+
 /// Читает файл из архива; имя ищется сначала точно, затем без учёта регистра.
 pub(crate) fn read_entry<R: Read + Seek>(
     zip: &mut ZipArchive<R>,
     name: &str,
     limit: u64,
 ) -> Result<Option<Vec<u8>>> {
-    let index = match zip.index_for_name(name) {
-        Some(i) => i,
-        None => {
-            let lower = name.to_lowercase();
-            match (0..zip.len()).find(|&i| {
-                zip.name_for_index(i)
-                    .and_then(Result::ok)
-                    .is_some_and(|n| n.to_lowercase() == lower)
-            }) {
-                Some(i) => i,
-                None => return Ok(None),
-            }
-        }
+    let Some(index) = entry_index(zip, name) else {
+        return Ok(None);
     };
     let entry = zip.by_index(index)?;
     if entry.size() > limit {
@@ -66,7 +67,7 @@ pub(crate) fn read_entry<R: Read + Seek>(
     Ok(Some(buf))
 }
 
-fn rootfile(container: &[u8]) -> Result<String> {
+pub(super) fn rootfile(container: &[u8]) -> Result<String> {
     let xml = super::xml::decode(container);
     let mut reader = Reader::from_str(&xml);
     reader.config_mut().check_end_names = false;
@@ -90,8 +91,8 @@ fn rootfile(container: &[u8]) -> Result<String> {
 }
 
 #[derive(Debug, Default)]
-struct Opf {
-    meta: BookMeta,
+pub(super) struct Opf {
+    pub(super) meta: BookMeta,
     items: Vec<Item>,
     /// EPUB 2: `<meta name="cover" content="id"/>`.
     cover_meta: Option<String>,
@@ -158,7 +159,7 @@ impl Collected {
     }
 }
 
-fn parse_opf(bytes: &[u8]) -> Result<Opf> {
+pub(super) fn parse_opf(bytes: &[u8]) -> Result<Opf> {
     let xml = super::xml::decode(bytes);
     let mut reader = Reader::from_str(&xml);
     reader.config_mut().check_end_names = false;
@@ -360,6 +361,15 @@ fn finish_metadata(meta: &mut BookMeta, c: Collected) {
 }
 
 fn find_cover<R: Read + Seek>(zip: &mut ZipArchive<R>, opf: &Opf, base: &str) -> Option<Vec<u8>> {
+    cover_image(zip, opf, base).map(|(_, bytes)| bytes)
+}
+
+/// Картинка обложки: путь в архиве и байты.
+pub(super) fn cover_image<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    opf: &Opf,
+    base: &str,
+) -> Option<(String, Vec<u8>)> {
     let is_image = |i: &Item| i.media_type.starts_with("image/");
     let mut candidates: Vec<&Item> = Vec::new();
     candidates.extend(
@@ -380,20 +390,23 @@ fn find_cover<R: Read + Seek>(zip: &mut ZipArchive<R>, opf: &Opf, base: &str) ->
         let path = resolve(base, &item.href);
         if is_image(item) {
             if let Ok(Some(bytes)) = read_entry(zip, &path, MAX_COVER_BYTES) {
-                return Some(bytes);
+                return Some((path, bytes));
             }
         } else if item.media_type.contains("html")
-            && let Some(bytes) = cover_from_page(zip, &path)
+            && let Some(found) = cover_from_page(zip, &path)
         {
-            return Some(bytes);
+            return Some(found);
         }
     }
     let page = resolve(base, opf.guide_cover.as_deref()?);
     cover_from_page(zip, &page)
 }
 
-/// Картинка с HTML-страницы обложки: первый `<img src>` или `<image href>` (SVG).
-fn cover_from_page<R: Read + Seek>(zip: &mut ZipArchive<R>, page: &str) -> Option<Vec<u8>> {
+/// Картинка с HTML-страницы обложки: первый `<img src>` или `<image href>` (SVG) — путь и байты.
+fn cover_from_page<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    page: &str,
+) -> Option<(String, Vec<u8>)> {
     let bytes = read_entry(zip, page, MAX_PAGE_BYTES).ok()??;
     let xml = super::xml::decode(&bytes);
     let mut reader = Reader::from_str(&xml);
@@ -414,16 +427,18 @@ fn cover_from_page<R: Read + Seek>(zip: &mut ZipArchive<R>, page: &str) -> Optio
             _ => {}
         }
     }?;
-    read_entry(zip, &resolve(parent(page), &src), MAX_COVER_BYTES).ok()?
+    let path = resolve(parent(page), &src);
+    let bytes = read_entry(zip, &path, MAX_COVER_BYTES).ok()??;
+    Some((path, bytes))
 }
 
 /// Папка файла внутри архива с завершающим «/» (или пустая строка).
-fn parent(path: &str) -> &str {
+pub(super) fn parent(path: &str) -> &str {
     path.rfind('/').map_or("", |i| &path[..=i])
 }
 
 /// Относительная ссылка из OPF/HTML → путь в архиве.
-fn resolve(base: &str, href: &str) -> String {
+pub(super) fn resolve(base: &str, href: &str) -> String {
     let href = href.split('#').next().unwrap_or("");
     let decoded = percent_decode(href);
     let joined = match decoded.strip_prefix('/') {
