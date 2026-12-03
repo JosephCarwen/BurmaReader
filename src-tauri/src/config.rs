@@ -1,5 +1,6 @@
 //! Настройки ядра в папке конфигурации программы (%APPDATA%\\com.burmareader.desktop).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,26 @@ pub struct Settings {
     pub server: ServerSettings,
     #[serde(default)]
     pub online: OnlineSettings,
+    #[serde(default)]
+    pub devices: DeviceSettings,
+}
+
+/// Отправка на устройство (crate::device).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeviceSettings {
+    /// Куда отправлять, по id устройства.
+    pub targets: BTreeMap<String, DeviceTarget>,
+}
+
+/// Хранилище и папка на устройстве.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeviceTarget {
+    /// Постоянный id хранилища MTP (память телефона, карта); у диска пусто.
+    pub storage: String,
+    /// Папка в хранилище, части через «/»; пусто — корень.
+    pub folder: String,
 }
 
 /// Метаданные из интернета (crate::online).

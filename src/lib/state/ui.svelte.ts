@@ -1,4 +1,4 @@
-import type { CatalogKey } from '../api';
+import type { CatalogKey, Device } from '../api';
 
 const TOAST_MS = 2500;
 
@@ -30,6 +30,12 @@ export interface BookMenuRequest {
   title: string | null;
 }
 
+/** Окно «Папка на устройстве»: устройство и хранилище. */
+export interface DeviceFolderRequest {
+  device: Device;
+  storage: string;
+}
+
 /** Окно «Сохранить на диск»: выделенные книги или весь текущий список. */
 export interface ExportRequest {
   ids: number[];
@@ -52,6 +58,7 @@ class UiState {
   /** Окно «Перенос из MoonReader»: путь резервной копии. */
   moonBackup = $state<string | null>(null);
   shelfDialog = $state<ShelfDialogRequest | null>(null);
+  deviceFolder = $state<DeviceFolderRequest | null>(null);
   bookMenu = $state<BookMenuRequest | null>(null);
   toast = $state<string | null>(null);
   #toastTimer: ReturnType<typeof setTimeout> | undefined;

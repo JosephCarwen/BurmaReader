@@ -6,6 +6,7 @@ pub mod book_files;
 mod commands;
 mod config;
 pub mod covers;
+pub mod device;
 pub mod dict;
 pub mod error;
 mod fonts;
@@ -124,6 +125,10 @@ pub fn run() {
             online::online_settings,
             online::set_online_settings,
             commands::online_cover_apply,
+            device::devices,
+            device::device_folders,
+            device::set_device_target,
+            device::send_to_device,
         ])
         .on_window_event(|window, event| {
             memory::on_window_event(window, event);

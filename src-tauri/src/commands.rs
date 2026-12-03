@@ -321,12 +321,16 @@ fn submit_job<T: Serialize>(
 
 #[tauri::command]
 pub fn jobs(state: State<'_, AppState>) -> Vec<JobInfo> {
-    state.jobs.list()
+    let mut list = state.jobs.list();
+    list.extend(state.device_jobs.list());
+    list.sort_by_key(|j| j.id);
+    list
 }
 
 #[tauri::command]
 pub fn cancel_job(state: State<'_, AppState>, id: u64) {
     state.jobs.cancel(id);
+    state.device_jobs.cancel(id);
 }
 
 /// Изменение нескольких книг — фоновым заданием (итог — EditResult).

@@ -1,7 +1,9 @@
 //! Фоновые задания с библиотекой: массовые изменения, перенос папок, проверка, экспорт.
 //!
-//! Задания выполняются по очереди в одном потоке, чтобы запись в базу не конкурировала сама
-//! с собой. О ходе работы интерфейс узнаёт из события `job`. Импорт идёт отдельно (import.rs).
+//! Задания очереди выполняются по очереди в её потоке, чтобы запись в базу не конкурировала сама
+//! с собой. О ходе работы интерфейс узнаёт из события `job`. Импорт идёт отдельно (import.rs),
+//! отправка на устройство — своей очередью (`AppState::device_jobs`): долгое копирование на
+//! телефон не задерживает задания с библиотекой.
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -19,6 +21,9 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 const CHANGED_INTERVAL: Duration = Duration::from_millis(1000);
 /// Сколько завершённых заданий помнить (для окна, открытого позже).
 const KEEP_FINISHED: usize = 20;
+
+/// Номера заданий общие у всех очередей: интерфейс различает задания по номеру.
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -126,14 +131,29 @@ struct Inner {
 }
 
 /// Очередь заданий.
-#[derive(Default)]
 pub struct Jobs {
     inner: Mutex<Inner>,
     wake: Condvar,
-    next_id: AtomicU64,
+    /// Имя потока очереди.
+    thread: &'static str,
+}
+
+impl Default for Jobs {
+    fn default() -> Self {
+        Self::named("jobs")
+    }
 }
 
 impl Jobs {
+    /// Очередь со своим потоком `thread`.
+    pub fn named(thread: &'static str) -> Self {
+        Self {
+            inner: Mutex::default(),
+            wake: Condvar::new(),
+            thread,
+        }
+    }
+
     /// Ставит задание в очередь; возвращает его номер.
     pub fn submit(
         self: &Arc<Self>,
@@ -141,7 +161,7 @@ impl Jobs {
         kind: &'static str,
         work: Work,
     ) -> Result<u64> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed) + 1;
         let info = JobInfo {
             id,
             kind,
@@ -162,7 +182,7 @@ impl Jobs {
         if !inner.worker {
             let jobs = self.clone();
             std::thread::Builder::new()
-                .name("jobs".into())
+                .name(self.thread.into())
                 .spawn(move || jobs.run())?;
             inner.worker = true;
         }

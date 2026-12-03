@@ -9,7 +9,7 @@
   import X from '@lucide/svelte/icons/x';
   import { t } from '../i18n';
   import { importer } from '../state/importer.svelte';
-  import { jobs, jobTitle } from '../state/jobs.svelte';
+  import { jobs, progressText } from '../state/jobs.svelte';
   import { layout } from '../state/layout.svelte';
   import { library } from '../state/library.svelte';
   import { theme } from '../state/theme.svelte';
@@ -52,7 +52,7 @@
 
   {#if job}
     <div class="import" role="status">
-      <span>{t.jobs.progress(jobTitle(job), job.done, job.total)}</span>
+      <span>{progressText(job)}</span>
       <div class="bar" aria-hidden="true"><div class="fill" style:width="{jobPercent}%"></div></div>
       {#if jobs.active.length > 1}
         <span class="queued">{t.jobs.queued(jobs.active.length - 1)}</span>

@@ -3,6 +3,7 @@ import { ask, open, save } from '@tauri-apps/plugin-dialog';
 import { api, type BookRow } from './api';
 import { errorText } from './errors';
 import { t } from './i18n';
+import { devices } from './state/devices.svelte';
 import { importer } from './state/importer.svelte';
 import { library } from './state/library.svelte';
 import { ui, type ExportRequest } from './state/ui.svelte';
@@ -119,6 +120,18 @@ export const actions = {
     } catch (err) {
       ui.notify(errorText(err));
     }
+  },
+  /**
+   * «На устройство»: одно устройство с открытой памятью — отправка сразу, иначе — меню
+   * устройств (выбор, подсказка про телефон или «устройств нет»).
+   */
+  async sendToDevice(): Promise<void> {
+    if (!hasSelection()) return;
+    const ids = await library.selectedInListOrder();
+    if (!devices.loaded) await devices.refresh();
+    const device = devices.only;
+    if (device) await devices.send(ids, device);
+    else devices.openMenu();
   },
   /** Статистика чтения. */
   stats(): void {

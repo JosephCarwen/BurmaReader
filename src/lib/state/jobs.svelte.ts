@@ -1,7 +1,15 @@
 /** Фоновые задания ядра (src-tauri/src/jobs.rs): ход работы в строке состояния, итог — сообщением. */
-import { api, events, type EditResult, type ExportResult, type JobInfo, type RenameResult } from '../api';
+import {
+  api,
+  events,
+  type EditResult,
+  type ExportResult,
+  type JobInfo,
+  type RenameResult,
+  type SendResult,
+} from '../api';
 import { errorText } from '../errors';
-import { t } from '../i18n';
+import { fmt, t } from '../i18n';
 import { ui } from './ui.svelte';
 
 const isActive = (job: JobInfo) => job.state === 'queued' || job.state === 'running';
@@ -14,6 +22,15 @@ const CLAIM_MS = 150;
 
 export function jobTitle(job: JobInfo): string {
   return t.jobs.titles[job.kind] ?? t.jobs.titles.other;
+}
+
+/** Ход задания для строки состояния (отправка на устройство — по объёму). */
+export function progressText(job: JobInfo): string {
+  const title = jobTitle(job);
+  if (job.kind === 'sendToDevice' && job.total > 0) {
+    return t.jobs.progressSize(title, fmt.size(job.done), fmt.size(job.total));
+  }
+  return t.jobs.progress(title, job.done, job.total);
 }
 
 /** Итог задания для сообщения. */
@@ -43,6 +60,10 @@ export function summary(job: JobInfo): string {
     }
     case 'exportCsv':
       return t.exportBooks.csvDone(job.result as number);
+    case 'sendToDevice': {
+      const result = job.result as SendResult;
+      return t.devices.done(result, fmt.size(result.bytes));
+    }
     default:
       return t.jobs.done(title);
   }

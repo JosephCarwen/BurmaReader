@@ -46,6 +46,10 @@ pub struct AppState {
     pub server: crate::server::service::Service,
     /// Поиски метаданных в интернете (crate::online).
     pub online: crate::online::Service,
+    /// Отправка на устройство — своя очередь заданий (crate::device).
+    pub device_jobs: Arc<Jobs>,
+    /// Слежение за подключением устройств (crate::device).
+    pub devices: crate::device::Service,
 }
 
 /// Задания сообщают о себе событиями окну.
@@ -87,6 +91,8 @@ impl AppState {
             watch: crate::watch::Service::default(),
             server: crate::server::service::Service::default(),
             online: crate::online::Service::default(),
+            device_jobs: Arc::new(Jobs::named("devices")),
+            devices: crate::device::Service::default(),
         })
     }
 

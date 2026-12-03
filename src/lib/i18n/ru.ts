@@ -45,6 +45,49 @@ export const ru = {
     saveFiles: 'Файлы книг в папку…',
     saveCsv: 'Таблица CSV…',
     readMenu: 'Ещё: статистика чтения, перенос из MoonReader',
+    device: 'На устройство',
+    deviceHint: 'Отправить выбранные книги на читалку или телефон, подключённые кабелем USB',
+    deviceMenu: 'Устройства и папка на устройстве',
+  },
+
+  devices: {
+    searching: 'Поиск устройств…',
+    refreshing: 'Обновление списка…',
+    none: 'Устройств нет. Подключите читалку или телефон кабелем USB; на телефоне выберите «Передача файлов».',
+    locked: 'Разблокируйте телефон и выберите «Передача файлов»',
+    selectBooks: 'Выделите книги, которые отправить',
+    drive: 'Съёмный диск',
+    /** Строка под устройством в меню: папка и свободное место. */
+    where: (folder: string, free: string | null) =>
+      `в папку «${folder || 'корень'}»` + (free === null ? '' : ` · свободно ${free}`),
+    chooseFolder: 'Папка на устройстве…',
+    folderTitle: 'Папка на устройстве',
+    folder: 'Папка',
+    root: 'Корень',
+    rootPlaceholder: 'Корень устройства',
+    up: 'Наверх',
+    loading: 'Загрузка…',
+    noFolders: 'Вложенных папок нет',
+    folderHint:
+      'Книги ложатся в эту папку под теми же именами, что в библиотеке; та же книга второй раз не копируется. ' +
+      'Новой папки на устройстве может ещё не быть — она появится при отправке.',
+    save: 'Сохранить',
+    sendHere: (n: number) =>
+      `Отправить сюда ${num(n)} ${pluralize(locale, n, { one: 'книгу', few: 'книги', many: 'книг', other: 'книги' })}`,
+    cancel: 'Отмена',
+    /** Итог отправки; size — объём отправленного. */
+    done(r: { device: string; sent: number; already: number; noFormat: number; failed: number }, size: string): string {
+      const extra: string[] = [];
+      if (r.already > 0) extra.push(`уже были: ${num(r.already)}`);
+      if (r.noFormat > 0) extra.push(`нет подходящего формата: ${num(r.noFormat)}`);
+      if (r.failed > 0) extra.push(`не удалось: ${num(r.failed)}`);
+      if (r.sent === 0 && r.already > 0 && extra.length === 1) return `Эти книги уже есть на «${r.device}»`;
+      const head =
+        r.sent > 0
+          ? `Отправлено на «${r.device}»: ${num(r.sent)} ${books(r.sent)} (${size})`
+          : `На «${r.device}» ничего не отправлено`;
+      return extra.length > 0 ? `${head}; ${extra.join(', ')}` : head;
+    },
   },
 
   search: {
@@ -119,6 +162,7 @@ export const ru = {
   bookMenu: {
     read: 'Читать',
     edit: 'Изменить метаданные…',
+    send: 'Отправить на устройство',
     status: 'Статус чтения',
     shelves: 'Полки',
     noShelves: 'Полок пока нет',
@@ -246,10 +290,13 @@ export const ru = {
       export: 'Сохранение на диск',
       exportCsv: 'Таблица CSV',
       catalogRemove: 'Удаление из книг',
+      sendToDevice: 'Отправка на устройство',
       other: 'Задание',
     } as Record<string, string>,
     progress: (title: string, done: number, total: number) =>
       total > 0 ? `${title}: ${num(done)} из ${num(total)}` : `${title}…`,
+    /** Ход по объёму: done и total — уже с единицами («12 МБ»). */
+    progressSize: (title: string, done: string, total: string) => `${title}: ${done} из ${total}`,
     queued: (n: number) => `ещё ${num(n)} в очереди`,
     cancel: 'Остановить',
     done: (title: string) => `${title}: готово`,
@@ -1182,6 +1229,10 @@ export const ru = {
     http_status: 'Сервер ответил ошибкой',
     bad_response: 'Сервер ответил непонятно',
     opds_no_search: 'В каталоге нет поиска',
+    device_gone: 'Устройство не подключено: подключите его снова',
+    device_locked: 'Телефон не открыл память: разблокируйте его и выберите «Передача файлов» в уведомлении о USB',
+    device_full: 'На устройстве не хватает места',
+    device: 'Устройство не приняло файл',
     other: 'Что-то пошло не так',
   } as Record<string, string>,
 

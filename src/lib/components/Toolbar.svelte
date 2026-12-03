@@ -9,29 +9,37 @@
   import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
   import FolderDown from '@lucide/svelte/icons/folder-down';
   import HardDriveDownload from '@lucide/svelte/icons/hard-drive-download';
+  import FolderCog from '@lucide/svelte/icons/folder-cog';
   import FolderPlus from '@lucide/svelte/icons/folder-plus';
   import Settings from '@lucide/svelte/icons/settings';
   import Smartphone from '@lucide/svelte/icons/smartphone';
   import SquarePen from '@lucide/svelte/icons/square-pen';
+  import Tablet from '@lucide/svelte/icons/tablet';
   import Trash from '@lucide/svelte/icons/trash';
+  import Usb from '@lucide/svelte/icons/usb';
+  import { untrack } from 'svelte';
   import { actions } from '../actions';
-  import { t } from '../i18n';
+  import type { Device, DeviceStorage } from '../api';
+  import { fmt, t } from '../i18n';
+  import { deviceLabel, devices } from '../state/devices.svelte';
   import { library } from '../state/library.svelte';
+  import { ui } from '../state/ui.svelte';
 
   const ICON = { size: 28, strokeWidth: 1.6 };
   const noSelection = $derived(library.selected.size === 0);
   const empty = $derived(library.total === 0);
-  type Menu = 'add' | 'edit' | 'read' | 'save';
+  type Menu = 'add' | 'edit' | 'read' | 'save' | 'device';
   /** Открытое выпадающее меню кнопки. */
   let menuOpen = $state<Menu | null>(null);
   let addGroup: HTMLDivElement;
   let editGroup: HTMLDivElement;
   let readGroup: HTMLDivElement;
   let saveGroup: HTMLDivElement;
+  let deviceGroup: HTMLDivElement;
 
   function closeOnOutside(e: MouseEvent) {
     if (menuOpen === null) return;
-    const group = { add: addGroup, edit: editGroup, read: readGroup, save: saveGroup }[menuOpen];
+    const group = { add: addGroup, edit: editGroup, read: readGroup, save: saveGroup, device: deviceGroup }[menuOpen];
     if (!group.contains(e.target as Node)) menuOpen = null;
   }
 
@@ -40,7 +48,29 @@
     action();
   }
 
-  const toggle = (menu: Menu) => (menuOpen = menuOpen === menu ? null : menu);
+  function toggle(menu: Menu) {
+    menuOpen = menuOpen === menu ? null : menu;
+    // Список устройств — при каждом открытии меню: телефон мог открыть память после разблокировки.
+    if (menuOpen === 'device') void devices.refresh();
+  }
+
+  // Меню устройств по просьбе «На устройство» (несколько устройств или ни одного) и меню книги.
+  $effect(() => {
+    if (devices.menuRequest === 0) return;
+    untrack(() => {
+      menuOpen = 'device';
+      void devices.refresh();
+    });
+  });
+
+  async function sendTo(device: Device, storage: DeviceStorage) {
+    await devices.send(await library.selectedInListOrder(), device, storage.id, device.folder);
+  }
+
+  function storageLabel(device: Device, storage: DeviceStorage): string {
+    const name = deviceLabel(device);
+    return device.storages.length > 1 && storage.name ? `${name} — ${storage.name}` : name;
+  }
 </script>
 
 <svelte:window onmousedown={closeOnOutside} onkeydown={(e) => e.key === 'Escape' && (menuOpen = null)} />
@@ -163,6 +193,72 @@
       </div>
     {/if}
   </div>
+  <div class="split" bind:this={deviceGroup}>
+    <button class="tool device" title={t.toolbar.deviceHint} disabled={noSelection} onclick={() => void actions.sendToDevice()}>
+      <Usb {...ICON} />
+      <span>{t.toolbar.device}</span>
+    </button>
+    <button
+      class="menu-toggle"
+      title={t.toolbar.deviceMenu}
+      aria-label={t.toolbar.deviceMenu}
+      aria-haspopup="menu"
+      aria-expanded={menuOpen === 'device'}
+      onclick={() => toggle('device')}
+    >
+      <ChevronDown size={14} />
+    </button>
+    {#if menuOpen === 'device'}
+      <div class="menu devices" role="menu">
+        {#if devices.list.length === 0}
+          <p class="note">{devices.loading || !devices.loaded ? t.devices.searching : t.devices.none}</p>
+        {/if}
+        {#each devices.list as device (device.id)}
+          {@const Icon = device.kind === 'phone' ? Smartphone : device.kind === 'drive' ? Usb : Tablet}
+          {#if device.storages.length === 0}
+            <button role="menuitem" disabled>
+              <Icon size={16} />
+              <span class="lines">
+                <span>{deviceLabel(device)}</span>
+                <span class="sub">{t.devices.locked}</span>
+              </span>
+            </button>
+          {:else}
+            {#each device.storages as storage (storage.id)}
+              <div class="device-row">
+                <button
+                  role="menuitem"
+                  disabled={noSelection}
+                  title={noSelection ? t.devices.selectBooks : undefined}
+                  onclick={() => choose(() => void sendTo(device, storage))}
+                >
+                  <Icon size={16} />
+                  <span class="lines">
+                    <span>{storageLabel(device, storage)}</span>
+                    <span class="sub">
+                      {t.devices.where(device.folder, storage.free === null ? null : fmt.size(storage.free))}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  class="folder"
+                  role="menuitem"
+                  title={t.devices.chooseFolder}
+                  aria-label={t.devices.chooseFolder}
+                  onclick={() => choose(() => (ui.deviceFolder = { device, storage: storage.id }))}
+                >
+                  <FolderCog size={16} />
+                </button>
+              </div>
+            {/each}
+          {/if}
+        {/each}
+        {#if devices.loading && devices.list.length > 0}
+          <p class="note">{t.devices.refreshing}</p>
+        {/if}
+      </div>
+    {/if}
+  </div>
   <button class="tool remove" title={t.toolbar.removeHint} disabled={noSelection} onclick={actions.remove}>
     <Trash {...ICON} />
     <span>{t.toolbar.remove}</span>
@@ -256,6 +352,54 @@
     opacity: 0.45;
   }
 
+  .devices {
+    min-width: 300px;
+    max-width: 420px;
+  }
+
+  .device-row {
+    display: flex;
+    gap: 2px;
+  }
+
+  .device-row button:first-child {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .menu .device-row .folder {
+    flex: none;
+    width: auto;
+    padding: 6px 8px;
+  }
+
+  .lines {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .lines span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .sub {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .menu button:hover:not(:disabled) .sub {
+    color: inherit;
+  }
+
+  .note {
+    padding: 6px 10px;
+    max-width: 320px;
+    color: var(--text-muted);
+    white-space: normal;
+  }
+
   .tool {
     display: flex;
     flex-direction: column;
@@ -297,6 +441,9 @@
     color: var(--icon-read);
   }
   .save {
+    color: var(--icon-settings);
+  }
+  .device {
     color: var(--icon-settings);
   }
   .remove {

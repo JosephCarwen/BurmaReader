@@ -59,6 +59,7 @@
       { kind: 'title', label: request.title ?? t.bookMenu.selected(n) },
       { kind: 'action', label: t.bookMenu.read, action: () => actions.readBook(request.id) },
       { kind: 'action', label: t.bookMenu.edit, action: () => void actions.edit() },
+      { kind: 'action', label: t.bookMenu.send, action: () => void actions.sendToDevice() },
       { kind: 'separator' },
       { kind: 'title', label: t.bookMenu.status },
     ];

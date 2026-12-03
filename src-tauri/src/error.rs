@@ -65,6 +65,18 @@ pub enum Error {
     /// В каталоге OPDS нет поиска.
     #[error("the OPDS catalog has no search")]
     OpdsNoSearch,
+    /// Устройство отключили (или его нет).
+    #[error("the device is not connected")]
+    DeviceGone,
+    /// Телефон не открыл память: заблокирован или не в режиме передачи файлов.
+    #[error("the device storage is not available")]
+    DeviceLocked,
+    /// На устройстве не хватает места (сколько байт недостаёт).
+    #[error("not enough space on the device: {0} more bytes needed")]
+    DeviceFull(u64),
+    /// Устройство MTP ответило ошибкой.
+    #[error("device: {0}")]
+    Device(String),
     /// Папку нельзя отслеживать (код — ключ в t.errors).
     #[error("the folder cannot be watched: {0}")]
     WatchFolder(&'static str),
@@ -102,6 +114,10 @@ impl Error {
             Self::HttpStatus(_) => "http_status",
             Self::BadResponse(_) => "bad_response",
             Self::OpdsNoSearch => "opds_no_search",
+            Self::DeviceGone => "device_gone",
+            Self::DeviceLocked => "device_locked",
+            Self::DeviceFull(_) => "device_full",
+            Self::Device(_) => "device",
             Self::Other(_) => "other",
         }
     }

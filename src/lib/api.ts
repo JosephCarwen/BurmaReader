@@ -544,6 +544,44 @@ export interface OnlineStarted {
   sources: OnlineSource[];
 }
 
+/** Вид устройства (src-tauri/src/device): от него зависят папка по умолчанию и форматы. */
+export type DeviceKind = 'phone' | 'kindle' | 'kobo' | 'pocketBook' | 'drive';
+
+/** Хранилище устройства: память телефона, карта; у диска — одно, с пустым id. */
+export interface DeviceStorage {
+  id: string;
+  name: string;
+  free: number | null;
+  capacity: number | null;
+}
+
+/** Подключённое устройство: телефон по MTP, читалка или флешка как диск. */
+export interface Device {
+  id: string;
+  /** Название или метка диска (у диска может быть пустым). */
+  name: string;
+  /** Буква диска: «E:». */
+  drive: string | null;
+  kind: DeviceKind;
+  /** Пусто у телефона, который не открыл память (заблокирован или не в режиме передачи файлов). */
+  storages: DeviceStorage[];
+  /** Куда отправлять: хранилище и папка — сохранённые или по умолчанию. */
+  storage: string;
+  folder: string;
+}
+
+/** Итог отправки на устройство. */
+export interface SendResult {
+  device: string;
+  sent: number;
+  /** Уже были на устройстве. */
+  already: number;
+  /** Нет формата, который читает устройство. */
+  noFormat: number;
+  failed: number;
+  bytes: number;
+}
+
 export interface OnlineSettings {
   disabled: OnlineSource[];
   /** Свой каталог OPDS; пусто — нет. */
@@ -656,6 +694,16 @@ export const api = {
   onlineApplyCover: (id: number, search: number, key: number) =>
     invoke<number>('online_cover_apply', { id, search, key }),
   onlineSettings: () => invoke<OnlineSettings>('online_settings'),
+  /** Подключённые устройства; первый вызов включает слежение за подключением (events.onDevicesChanged). */
+  devices: () => invoke<Device[]>('devices'),
+  deviceFolders: (device: string, storage: string, path: string) =>
+    invoke<string[]>('device_folders', { device, storage, path }),
+  /** Запоминает хранилище и папку устройства; ответ — папка, как её запомнили. */
+  setDeviceTarget: (device: string, storage: string, folder: string) =>
+    invoke<string>('set_device_target', { device, storage, folder }),
+  /** Отправка фоновым заданием (итог — SendResult). */
+  sendToDevice: (ids: number[], device: string, storage: string, folder: string) =>
+    invoke<number>('send_to_device', { ids, device, storage, folder }),
   setOnlineSettings: (settings: OnlineSettings) => invoke<OnlineSettings>('set_online_settings', { settings }),
   watchSettings: () => invoke<WatchSettings>('watch_settings'),
   countWatchFiles: (folder: string) => invoke<number>('count_watch_files', { folder }),
@@ -688,6 +736,8 @@ export const events = {
   /** Окно читалки сохранило сессию чтения книги (null — чтение многих книг: перенос из MoonReader). */
   onReadingChanged: (cb: (bookId: number | null) => void): Promise<UnlistenFn> =>
     listen<number | null>('reading-changed', (e) => cb(e.payload)),
+  /** Подключили или отключили устройство (слежение — после первого api.devices()). */
+  onDevicesChanged: (cb: () => void): Promise<UnlistenFn> => listen('devices-changed', () => cb()),
 };
 
 const coverBase = navigator.userAgent.includes('Windows') ? 'http://cover.localhost' : 'cover://localhost';

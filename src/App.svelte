@@ -5,6 +5,7 @@
   import CustomColumnsDialog from './lib/components/CustomColumnsDialog.svelte';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
   import DetailsPanel from './lib/components/DetailsPanel.svelte';
+  import DeviceFolderDialog from './lib/components/DeviceFolderDialog.svelte';
   import DropOverlay from './lib/components/DropOverlay.svelte';
   import BookMenu from './lib/components/BookMenu.svelte';
   import ExportDialog from './lib/components/ExportDialog.svelte';
@@ -114,6 +115,11 @@
 {#if ui.shelfDialog}
   {#key ui.shelfDialog}
     <ShelfDialog request={ui.shelfDialog} />
+  {/key}
+{/if}
+{#if ui.deviceFolder}
+  {#key ui.deviceFolder}
+    <DeviceFolderDialog request={ui.deviceFolder} />
   {/key}
 {/if}
 {#if ui.bookMenu}
