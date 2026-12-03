@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::error::{Error, Result};
 use crate::jobs::{Job, JobInfo};
@@ -636,6 +636,28 @@ pub struct MergeResult {
 }
 
 /// Объединяет книги `others` в `target` (остальные удаляются, папки — в корзину).
+/// Обложка из поиска в интернете (crate::online) становится обложкой книги; ответ — версия обложки.
+#[tauri::command]
+pub async fn online_cover_apply(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    search: u64,
+    key: u32,
+) -> Result<i64> {
+    let handle = app.clone();
+    let image = tauri::async_runtime::spawn_blocking(move || {
+        handle.state::<AppState>().online.cover(search, key)
+    })
+    .await
+    .map_err(|e| Error::Other(e.to_string()))??;
+    let bytes = image.bytes.clone();
+    write_in_background(&app, &state, move |lib| {
+        edit::set_cover(&lib.connect()?, lib, id, bytes, now_ms())
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn merge_books(
     app: AppHandle,

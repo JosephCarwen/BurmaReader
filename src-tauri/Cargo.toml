@@ -40,6 +40,8 @@ uuid = { version = "1", features = ["v4"] }
 trash = "5"
 regex = "1"
 notify = { version = "9.0.0", default-features = false }
+# Метаданные из интернета: TLS Windows (schannel) с системными сертификатами, прокси из настроек Windows.
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "gzip", "win-system-proxy"] }
 
 [target.'cfg(windows)'.dependencies]
 # Та же версия, что у wry (WebView2 из Tauri): нужна для уровня памяти WebView2.

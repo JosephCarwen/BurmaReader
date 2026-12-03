@@ -15,6 +15,7 @@ pub mod jobs;
 pub mod library;
 mod memory;
 pub mod network;
+pub mod online;
 #[cfg(windows)]
 mod pdf_render;
 mod protocol;
@@ -118,6 +119,11 @@ pub fn run() {
             server::service::server_addresses,
             server::service::set_server_settings,
             server::service::start_server,
+            online::online_search,
+            online::online_close,
+            online::online_settings,
+            online::set_online_settings,
+            commands::online_cover_apply,
         ])
         .on_window_event(|window, event| {
             memory::on_window_event(window, event);

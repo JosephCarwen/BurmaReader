@@ -20,6 +20,7 @@
   import { library } from '../state/library.svelte';
   import { theme, type ThemeChoice } from '../state/theme.svelte';
   import { checkTemplate } from '../template';
+  import OnlineSources from './OnlineSources.svelte';
   import ServerSettings from './ServerSettings.svelte';
   import { ui } from '../state/ui.svelte';
 
@@ -439,6 +440,8 @@
         {/if}
       </p>
     </fieldset>
+
+    <OnlineSources />
 
     <ServerSettings />
 

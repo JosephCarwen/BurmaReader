@@ -53,6 +53,18 @@ pub enum Error {
     /// Порт сервера занят другой программой (или зарезервирован Windows).
     #[error("port {0} is busy")]
     PortBusy(u16),
+    /// Нет связи с сервером: сеть, имя сервера, время ожидания, TLS.
+    #[error("network: {0}")]
+    Network(String),
+    /// Сервер ответил кодом ошибки HTTP.
+    #[error("HTTP status {0}")]
+    HttpStatus(u16),
+    /// Ответ сервера не разобран.
+    #[error("bad response: {0}")]
+    BadResponse(String),
+    /// В каталоге OPDS нет поиска.
+    #[error("the OPDS catalog has no search")]
+    OpdsNoSearch,
     /// Папку нельзя отслеживать (код — ключ в t.errors).
     #[error("the folder cannot be watched: {0}")]
     WatchFolder(&'static str),
@@ -84,6 +96,12 @@ impl Error {
             Self::MoonBackup(_) => "moon_backup",
             Self::PortBusy(_) => "port_busy",
             Self::WatchFolder(code) => code,
+            Self::Network(_) => "network",
+            Self::HttpStatus(401 | 403) => "access_denied",
+            Self::HttpStatus(429) => "rate_limited",
+            Self::HttpStatus(_) => "http_status",
+            Self::BadResponse(_) => "bad_response",
+            Self::OpdsNoSearch => "opds_no_search",
             Self::Other(_) => "other",
         }
     }

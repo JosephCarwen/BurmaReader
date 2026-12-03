@@ -16,6 +16,19 @@ pub struct Settings {
     pub dictionaries: DictSettings,
     #[serde(default)]
     pub server: ServerSettings,
+    #[serde(default)]
+    pub online: OnlineSettings,
+}
+
+/// Метаданные из интернета (crate::online).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OnlineSettings {
+    /// Выключенные источники: fantlab, google, openLibrary, opds (строки, а не перечисление:
+    /// незнакомое имя из другой версии не должно сбросить все настройки).
+    pub disabled: Vec<String>,
+    /// Свой каталог OPDS; пусто — нет.
+    pub opds_url: String,
 }
 
 /// Сервер для телефона (crate::server): выключен — не запущен.

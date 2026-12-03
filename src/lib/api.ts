@@ -1,5 +1,5 @@
 /** Команды и события ядра на Rust (src-tauri/src/commands.rs, state.rs). */
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { BuiltinColumnKey } from './columns';
 
@@ -501,6 +501,55 @@ export interface DictionariesInfo {
   error: ApiError | null;
 }
 
+/** Источник метаданных из интернета (src-tauri/src/online). */
+export type OnlineSource = 'fantlab' | 'google' | 'openLibrary' | 'opds';
+
+/** Что ищем в интернете: поля редактора книги. */
+export interface OnlineQuery {
+  title: string;
+  authors: string[];
+  isbn: string | null;
+}
+
+/** Книга, найденная в источнике. */
+export interface OnlineCandidate {
+  /** Номер в поиске: по нему берётся обложка. */
+  key: number;
+  title: string;
+  authors: string[];
+  series: string | null;
+  seriesIndex: number | null;
+  tags: string[];
+  publisher: string | null;
+  /** «ГГГГ-ММ-ДД», «ГГГГ-ММ» или год. */
+  published: string | null;
+  language: string | null;
+  isbn: string | null;
+  /** Простой текст, абзацы через пустую строку. */
+  description: string | null;
+  url: string | null;
+  hasCover: boolean;
+  /** Похожесть на искомую книгу: больше — ближе. */
+  score: number;
+}
+
+/** Ответ источника (name — название своего каталога OPDS) или конец поиска. */
+export type OnlineEvent =
+  | { kind: 'found'; source: OnlineSource; name: string | null; candidates: OnlineCandidate[] }
+  | { kind: 'failed'; source: OnlineSource; error: ApiError }
+  | { kind: 'done' };
+
+export interface OnlineStarted {
+  id: number;
+  sources: OnlineSource[];
+}
+
+export interface OnlineSettings {
+  disabled: OnlineSource[];
+  /** Свой каталог OPDS; пусто — нет. */
+  opdsUrl: string;
+}
+
 export const api = {
   libraryInfo: () => invoke<LibraryInfo>('library_info'),
   listBooks: (
@@ -595,6 +644,19 @@ export const api = {
   setServerSettings: (settings: ServerSettings) => invoke<ServerStatus>('set_server_settings', { settings }),
   /** Интерфейс готов: сервер запускается, если включён (строки для телефона — из интерфейса). */
   startServer: (labels: ServerLabels) => invoke<void>('start_server', { labels }),
+  /** Поиск в интернете: ответ — номер поиска и источники; их результаты — в onEvent по мере ответа. */
+  onlineSearch: (query: OnlineQuery, onEvent: (event: OnlineEvent) => void) => {
+    const channel = new Channel<OnlineEvent>();
+    channel.onmessage = onEvent;
+    return invoke<OnlineStarted>('online_search', { query, channel });
+  },
+  /** Окно поиска закрыто: ядро забывает его результаты и обложки. */
+  onlineClose: (id: number) => invoke<void>('online_close', { id }),
+  /** Найденная обложка становится обложкой книги; ответ — версия обложки. */
+  onlineApplyCover: (id: number, search: number, key: number) =>
+    invoke<number>('online_cover_apply', { id, search, key }),
+  onlineSettings: () => invoke<OnlineSettings>('online_settings'),
+  setOnlineSettings: (settings: OnlineSettings) => invoke<OnlineSettings>('set_online_settings', { settings }),
   watchSettings: () => invoke<WatchSettings>('watch_settings'),
   countWatchFiles: (folder: string) => invoke<number>('count_watch_files', { folder }),
   addWatchFolder: (folder: string, existing: boolean) =>
@@ -629,6 +691,11 @@ export const events = {
 };
 
 const coverBase = navigator.userAgent.includes('Windows') ? 'http://cover.localhost' : 'cover://localhost';
+
+/** Обложка книги, найденной в интернете: её скачивает ядро. */
+export function onlineCoverUrl(search: number, key: number): string {
+  return `${coverBase}/online/${search}/${key}`;
+}
 
 /** URL миниатюры обложки; версия в URL позволяет кэшировать картинку бессрочно. */
 export function coverUrl(id: number, version: number): string {

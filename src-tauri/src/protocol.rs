@@ -56,6 +56,9 @@ pub fn book<R: Runtime>(
 }
 
 fn respond<R: Runtime>(app: &AppHandle<R>, path: &str) -> Response<Vec<u8>> {
+    if let Some(rest) = path.strip_prefix("/online/") {
+        return online_cover(app, rest);
+    }
     let id = path.trim_start_matches('/').parse::<i64>().ok();
     let lib = app.state::<AppState>().library().ok();
     let thumbnail = id
@@ -69,6 +72,24 @@ fn respond<R: Runtime>(app: &AppHandle<R>, path: &str) -> Response<Vec<u8>> {
             .header(header::CONTENT_TYPE, "image/webp")
             .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
             .body(bytes),
+        None => builder.status(404).body(Vec::new()),
+    };
+    response.unwrap_or_else(|_| Response::new(Vec::new()))
+}
+
+/// Обложка кандидата из поиска в интернете (crate::online): `/online/<поиск>/<номер>`.
+fn online_cover<R: Runtime>(app: &AppHandle<R>, rest: &str) -> Response<Vec<u8>> {
+    let image = rest
+        .split_once('/')
+        .and_then(|(search, key)| Some((search.parse().ok()?, key.parse().ok()?)))
+        .and_then(|(search, key)| app.state::<AppState>().online.cover(search, key).ok());
+    let builder = Response::builder().header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+    let response = match image {
+        Some(image) => builder
+            .status(200)
+            .header(header::CONTENT_TYPE, image.mime)
+            .header(header::CACHE_CONTROL, "private, max-age=3600")
+            .body(image.bytes.clone()),
         None => builder.status(404).body(Vec::new()),
     };
     response.unwrap_or_else(|_| Response::new(Vec::new()))

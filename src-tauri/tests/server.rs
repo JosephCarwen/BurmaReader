@@ -12,10 +12,12 @@ use burmareader_lib::formats::Format;
 use burmareader_lib::import::{self, Observer, Progress};
 use burmareader_lib::library::shelves::{self, ReadStatus};
 use burmareader_lib::library::{Library, reading};
-use burmareader_lib::server::{Config, Host, Labels, Server};
+use burmareader_lib::server::{Config, Host, Server};
 use rusqlite::Connection;
 
 mod common;
+
+use common::server_labels as labels;
 
 struct Quiet;
 
@@ -36,31 +38,6 @@ impl Host for TestHost {
 
     fn reading_changed(&self, book_id: i64, status_changed: bool) {
         self.changed.lock().unwrap().push((book_id, status_changed));
-    }
-}
-
-fn labels() -> Labels {
-    let s = |v: &str| v.to_string();
-    Labels {
-        language: s("ru"),
-        catalog: s("Библиотека"),
-        new_books: s("Новые книги"),
-        reading: s("Читаю"),
-        all_books: s("Все книги"),
-        authors: s("Авторы"),
-        series: s("Серии"),
-        tags: s("Теги"),
-        shelves: s("Полки"),
-        search: s("Поиск"),
-        search_description: s("Поиск книг"),
-        search_results: s("Поиск: {query}"),
-        books_count: s("Книг: {count}"),
-        search_placeholder: s("Название, автор"),
-        search_button: s("Найти"),
-        nothing: s("Ничего не найдено"),
-        previous: s("Назад"),
-        next: s("Дальше"),
-        page: s("Страница {page} из {pages}"),
     }
 }
 

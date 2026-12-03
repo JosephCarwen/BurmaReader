@@ -44,6 +44,8 @@ pub struct AppState {
     pub watch: crate::watch::Service,
     /// Сервер для телефона (crate::server).
     pub server: crate::server::service::Service,
+    /// Поиски метаданных в интернете (crate::online).
+    pub online: crate::online::Service,
 }
 
 /// Задания сообщают о себе событиями окну.
@@ -84,6 +86,7 @@ impl AppState {
             jobs: Arc::default(),
             watch: crate::watch::Service::default(),
             server: crate::server::service::Service::default(),
+            online: crate::online::Service::default(),
         })
     }
 

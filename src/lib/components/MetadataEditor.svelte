@@ -5,22 +5,34 @@
   import Crop from '@lucide/svelte/icons/crop';
   import FilePlus from '@lucide/svelte/icons/file-plus';
   import FileText from '@lucide/svelte/icons/file-text';
+  import Globe from '@lucide/svelte/icons/globe';
   import ImagePlus from '@lucide/svelte/icons/image-plus';
   import Sparkles from '@lucide/svelte/icons/sparkles';
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import X from '@lucide/svelte/icons/x';
   import { ask, open as openFile } from '@tauri-apps/plugin-dialog';
   import { onMount } from 'svelte';
-  import { api, READ_STATUSES, type BookChanges, type BookDetails, type CustomColumn, type FormatInfo, type ReadStatus } from '../api';
+  import {
+    api,
+    READ_STATUSES,
+    type BookChanges,
+    type BookDetails,
+    type CustomColumn,
+    type FormatInfo,
+    type OnlineQuery,
+    type ReadStatus,
+  } from '../api';
   import { generateCover } from '../coverArt';
   import { errorText } from '../errors';
   import { fmt, t } from '../i18n';
   import { customColumns, customFieldText, parseCustomField } from '../state/custom.svelte';
   import { filters } from '../state/filters.svelte';
   import { library } from '../state/library.svelte';
+  import { mergeTags, type OnlineValues } from '../online';
   import { ui } from '../state/ui.svelte';
   import Cover from './Cover.svelte';
   import CustomFieldInput from './CustomFieldInput.svelte';
+  import OnlineMetadata from './OnlineMetadata.svelte';
   import StarInput from './StarInput.svelte';
   import SuggestInput from './SuggestInput.svelte';
 
@@ -80,6 +92,8 @@
   let fileBusy = $state(false);
   let error = $state<string | null>(null);
   let busy = $state(false);
+  /** Открыто окно поиска в интернете: с чем оно открыто. */
+  let online = $state<OnlineQuery | null>(null);
 
   const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
   const list = (s: string, separator: string) => s.split(separator).map(clean).filter(Boolean);
@@ -318,6 +332,30 @@
     }
   }
 
+  function openOnline() {
+    online = { title: clean(form.title), authors: list(form.authors, '&'), isbn: clean(form.isbn) || null };
+  }
+
+  /** Отмеченные в окне поиска значения попадают в поля: сохраняет их, как обычно, «Сохранить». */
+  function applyOnline(values: OnlineValues, version: number | null) {
+    if (version !== null) cover = version;
+    if (values.title) form.title = values.title;
+    if (values.authors) form.authors = values.authors.join(' & ');
+    if (values.series) {
+      // Номер в серии источники знают не всегда: у той же серии свой номер остаётся.
+      if (values.seriesIndex != null) form.seriesIndex = formatIndex(values.seriesIndex);
+      else if (clean(form.series).toLocaleLowerCase() !== values.series.toLocaleLowerCase()) form.seriesIndex = '';
+      form.series = values.series;
+    }
+    if (values.tags) form.tags = mergeTags(form.tags, values.tags);
+    for (const key of ['publisher', 'published', 'language', 'isbn', 'description'] as const) {
+      const value = values[key];
+      if (value) form[key] = value;
+    }
+    error = null;
+    if (Object.keys(values).length > 0) ui.notify(t.online.applied);
+  }
+
   function onDescriptionKeydown(e: KeyboardEvent) {
     // В описании Enter — новая строка, Ctrl+Enter — сохранить (в остальных полях хватает Enter).
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -507,12 +545,21 @@
           <ChevronRight size={16} />
         </button>
       </div>
+      <button type="button" class="button" disabled={!book || busy} title={t.online.openHint} onclick={openOnline}>
+        <Globe size={15} />
+        {t.online.open}
+      </button>
       <div class="actions">
         <button type="button" class="button" onclick={() => dialog.close()}>{t.editor.cancel}</button>
         <button type="submit" class="button primary" disabled={busy || !book}>{t.editor.save}</button>
       </div>
     </footer>
   </form>
+
+  <!-- Вне формы редактора: отправка формы окна поиска не должна сохранять книгу. -->
+  {#if online}
+    <OnlineMetadata bookId={id} initial={online} onapply={applyOnline} onclose={() => (online = null)} />
+  {/if}
 
   <datalist id="ed-languages">
     {#each LANGUAGES as code (code)}

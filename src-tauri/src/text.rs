@@ -40,6 +40,12 @@ const BLOCK_TAGS: &[&str] = &[
     "dt",
 ];
 
+/// Оформление внутри слова: тег не разделяет слова («<b>Ж</b>ирный»).
+const INLINE_TAGS: &[&str] = &[
+    "a", "abbr", "b", "big", "cite", "code", "em", "font", "i", "q", "s", "small", "span",
+    "strike", "strong", "sub", "sup", "u",
+];
+
 /// HTML-фрагмент (описание книги) → простой текст; абзацы разделены пустой строкой.
 pub fn html_to_text(html: &str) -> String {
     let mut raw = String::with_capacity(html.len());
@@ -75,7 +81,7 @@ pub fn html_to_text(html: &str) -> String {
         }
         if BLOCK_TAGS.contains(&name.as_str()) {
             raw.push('\n');
-        } else {
+        } else if !INLINE_TAGS.contains(&name.as_str()) {
             raw.push(' ');
         }
     }
@@ -166,6 +172,15 @@ mod tests {
             html_to_text(html),
             "Первый абзац — тут.\n\nВторой жирный\n\nстрока"
         );
+    }
+
+    #[test]
+    fn inline_tags_do_not_split_words() {
+        assert_eq!(
+            html_to_text("<b>Ж</b>ирный <i>курсив</i>."),
+            "Жирный курсив."
+        );
+        assert_eq!(html_to_text("ячейка<td>ячейка"), "ячейка ячейка");
     }
 
     #[test]
