@@ -20,6 +20,7 @@
   import { library } from '../state/library.svelte';
   import { theme, type ThemeChoice } from '../state/theme.svelte';
   import { checkTemplate } from '../template';
+  import ServerSettings from './ServerSettings.svelte';
   import { ui } from '../state/ui.svelte';
 
   let dialog: HTMLDialogElement;
@@ -438,6 +439,8 @@
         {/if}
       </p>
     </fieldset>
+
+    <ServerSettings />
 
     <footer>
       <button class="button primary">{t.settings.close}</button>

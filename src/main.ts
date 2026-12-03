@@ -1,6 +1,8 @@
 import { mount, tick } from 'svelte';
 import './app.css';
 import App from './App.svelte';
+import { api } from './lib/api';
+import { t } from './lib/i18n';
 import { isTauri, notifyReady } from './lib/native';
 import { filters } from './lib/state/filters.svelte';
 import { importer } from './lib/state/importer.svelte';
@@ -46,6 +48,13 @@ const app = mount(App, { target: document.getElementById('app')! });
 // только данных (не дольше PRELOAD_LIMIT_MS) и применения изменений Svelte.
 await Promise.race([preload, new Promise((resolve) => setTimeout(resolve, PRELOAD_LIMIT_MS))]);
 await tick();
-void notifyReady(theme.effective, { timeOrigin: performance.timeOrigin, scriptStart, mounted: performance.now() });
+const shown = notifyReady(theme.effective, { timeOrigin: performance.timeOrigin, scriptStart, mounted: performance.now() });
+// Сервер для телефона (если включён) — после показа окна: строки каталога для телефона берутся из интерфейса.
+if (isTauri) {
+  void Promise.resolve(shown)
+    .catch(() => {})
+    .then(() => api.startServer(t.phone))
+    .catch((err) => console.error('server', err));
+}
 
 export default app;

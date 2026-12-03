@@ -299,6 +299,35 @@ export interface ImportFinished {
   watched: boolean;
 }
 
+/** Сервер для телефона (src-tauri/src/server): выключен — не запущен. */
+export interface ServerSettings {
+  enabled: boolean;
+  port: number;
+  /** Пароль HTTP Basic (имя пользователя любое). */
+  auth: boolean;
+  password: string;
+}
+
+export interface ServerStatus {
+  settings: ServerSettings;
+  /** Сервер принимает соединения. */
+  running: boolean;
+  /** Ошибка запуска (порт занят…). */
+  error: ApiError | null;
+}
+
+/** Адрес компьютера в домашней сети. */
+export interface NetworkAddress {
+  address: string;
+  /** Имя подключения Windows. */
+  adapter: string;
+  /** Сеть отмечена в Windows как общественная. */
+  public: boolean;
+}
+
+/** Строки каталога и страницы для телефона (t.phone). */
+export type ServerLabels = Record<string, string>;
+
 /** Слежение за папками открытой библиотеки. */
 export interface WatchSettings {
   folders: string[];
@@ -560,6 +589,12 @@ export const api = {
   setCover: (id: number, path: string) => invoke<number>('set_cover', { id, path }),
   removeCover: (id: number) => invoke<void>('remove_cover', { id }),
   reportUiStats: (stats: UiStats) => invoke<void>('report_ui_stats', { stats }),
+  serverStatus: () => invoke<ServerStatus>('server_status'),
+  /** Адреса компьютера в домашних сетях (подключение со шлюзом — первым). */
+  serverAddresses: () => invoke<NetworkAddress[]>('server_addresses'),
+  setServerSettings: (settings: ServerSettings) => invoke<ServerStatus>('set_server_settings', { settings }),
+  /** Интерфейс готов: сервер запускается, если включён (строки для телефона — из интерфейса). */
+  startServer: (labels: ServerLabels) => invoke<void>('start_server', { labels }),
   watchSettings: () => invoke<WatchSettings>('watch_settings'),
   countWatchFiles: (folder: string) => invoke<number>('count_watch_files', { folder }),
   addWatchFolder: (folder: string, existing: boolean) =>

@@ -14,12 +14,15 @@ pub mod import;
 pub mod jobs;
 pub mod library;
 mod memory;
+pub mod network;
 #[cfg(windows)]
 mod pdf_render;
 mod protocol;
 pub mod reader;
+pub mod server;
 mod state;
 pub mod text;
+pub mod time;
 pub mod watch;
 mod window;
 
@@ -111,6 +114,10 @@ pub fn run() {
             watch::add_watch_folder,
             watch::remove_watch_folder,
             watch::set_watch_delete,
+            server::service::server_status,
+            server::service::server_addresses,
+            server::service::set_server_settings,
+            server::service::start_server,
         ])
         .on_window_event(|window, event| {
             memory::on_window_event(window, event);

@@ -14,6 +14,30 @@ pub struct Settings {
     pub reader_window: Option<WindowSize>,
     #[serde(default)]
     pub dictionaries: DictSettings,
+    #[serde(default)]
+    pub server: ServerSettings,
+}
+
+/// Сервер для телефона (crate::server): выключен — не запущен.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ServerSettings {
+    pub enabled: bool,
+    pub port: u16,
+    /// Пароль HTTP Basic включён (имя пользователя любое).
+    pub auth: bool,
+    pub password: String,
+}
+
+impl Default for ServerSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 8181,
+            auth: false,
+            password: String::new(),
+        }
+    }
 }
 
 /// Словари: папка, выключенные словари и их порядок (пути словарей относительно папки).

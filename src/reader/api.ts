@@ -10,6 +10,8 @@ export interface ReadingProgress {
   position: string;
   /** Доля прочитанного, 0–1. */
   percent: number;
+  /** То же место в координатах MoonReader (src/reader/moon.ts); null — не считаются. */
+  moon?: string | null;
 }
 
 export interface Bookmark {
@@ -81,8 +83,8 @@ export interface SplitEntry {
   name: string;
   /** Шаги CFI от корня документа до элемента, чьи дети поделены на части. */
   container: number[];
-  /** Части: шаг CFI первого ребёнка контейнера и размер в байтах. */
-  pieces: { start: number; size: number }[];
+  /** Части: шаг CFI первого ребёнка контейнера, размер в байтах и знаков текста (src/reader/moon.ts). */
+  pieces: { start: number; size: number; text: number }[];
 }
 
 /** Книга FB2, переведённая ядром в XHTML (src-tauri/src/formats/fb2_html.rs). */

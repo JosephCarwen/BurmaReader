@@ -42,6 +42,8 @@ pub struct AppState {
     pub dictionaries: crate::dict::service::Service,
     /// Слежение за папками (crate::watch).
     pub watch: crate::watch::Service,
+    /// Сервер для телефона (crate::server).
+    pub server: crate::server::service::Service,
 }
 
 /// Задания сообщают о себе событиями окну.
@@ -81,6 +83,7 @@ impl AppState {
             import: ImportManager::default(),
             jobs: Arc::default(),
             watch: crate::watch::Service::default(),
+            server: crate::server::service::Service::default(),
         })
     }
 

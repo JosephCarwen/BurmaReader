@@ -200,19 +200,47 @@ pub fn save_progress(
     percent: f64,
     now: i64,
 ) -> Result<()> {
+    save_progress_moon(conn, book_id, format, position, percent, None, now)
+}
+
+/// Позиция в координатах MoonReader: `глава@часть#смещение` или номер страницы (с нуля).
+const MAX_MOON: usize = 64;
+
+/// Сохраняет позицию вместе с координатами MoonReader (их считает читалка; None — неизвестны):
+/// из них сервер пишет файл позиции для MoonReader (library/moon_sync.rs).
+pub fn save_progress_moon(
+    conn: &Connection,
+    book_id: i64,
+    format: Format,
+    position: &str,
+    percent: f64,
+    moon: Option<&str>,
+    now: i64,
+) -> Result<()> {
     let position = check_position(position)?;
+    let moon = moon.filter(|m| !m.is_empty());
+    if moon.is_some_and(|m| {
+        m.len() > MAX_MOON
+            || !m
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b == b'@' || b == b'#')
+    }) {
+        return Err(Error::InvalidInput("moon".into()));
+    }
     conn.prepare_cached(
-        "INSERT INTO reading_progress (book_id, format, position, percent, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO reading_progress (book_id, format, position, percent, updated_at, moon)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT (book_id, format) DO UPDATE SET
-             position = excluded.position, percent = excluded.percent, updated_at = excluded.updated_at",
+             position = excluded.position, percent = excluded.percent, updated_at = excluded.updated_at,
+             moon = excluded.moon",
     )?
     .execute(params![
         book_id,
         format.code(),
         position,
         check_percent(percent)?,
-        now
+        now,
+        moon
     ])?;
     Ok(())
 }

@@ -22,6 +22,7 @@ import { BookLoadError, openBook } from './book';
 import type { Book } from '../../vendor/foliate-js/types';
 import { colorValue, drawHighlight, highlightsMarkdown, rangeFraction, rangeRect, sectionLookup, type HighlightColor, type Rect } from './highlights';
 import { findImported, importedPage, isImported, isPending, LOST, PENDING, type FoundPlace } from './imported';
+import { moonPlace, resolveMoon } from './moon';
 import { BookMap, unitsPerMinute } from './progress';
 import { AutoScroll } from './autoscroll.svelte';
 import { SearchState } from './search.svelte';
@@ -171,8 +172,15 @@ class ReaderState {
   /** Приставка позиций: у FB2 позиция привязана к версии разметки (см. fb2_html.rs). */
   #prefix = '';
   #saveTimer: ReturnType<typeof setTimeout> | undefined;
-  #pending: ReadingProgress | null = null;
+  /** Позиция, ждущая сохранения: раздел и диапазон начала страницы — для координат MoonReader. */
+  #pending: (ReadingProgress & { index: number | null; range: Range | null }) | null = null;
   #saved: string | null = null;
+  /**
+   * Книга открыта на позиции из MoonReader (синхронизация через WebDAV): её координаты и позиция
+   * показанной страницы. Пока читатель не ушёл с неё, сохраняются те же координаты — пересчёт от
+   * начала страницы сдвинул бы позицию на телефоне.
+   */
+  #moonOrigin: { place: string; first: string | null } | null = null;
   #saving: Promise<void> = Promise.resolve();
   #book: Book | null = null;
   /** Что сейчас делает читатель: листает (засчитывается) или переходит (нет). */
@@ -245,7 +253,7 @@ class ReaderState {
       this.speech.opened(book);
       this.toc = book.toc ?? [];
       this.applySettings(settings.values, settings.colors);
-      const saved = this.decode(info.progress?.position);
+      const saved = this.decode(info.progress?.position) ?? (await this.#fromMoon(info));
       if (saved) await view.init({ lastLocation: saved });
       // Позиции нет или она не подошла (другая версия разметки, позиция из MoonReader): у страниц из
       // MoonReader — по номеру страницы, иначе по проценту. view.init без позиции сам открывает начало
@@ -440,6 +448,34 @@ class ReaderState {
     renderer.setStyles?.(bookStyles(s, colors));
   }
 
+  /** Позиция из MoonReader («moon:глава@часть#смещение») в EPUB → CFI; null — открыть по проценту. */
+  async #fromMoon(info: ReaderBook): Promise<string | null> {
+    const position = info.progress?.position;
+    if (info.format !== 'EPUB' || !position?.startsWith(PENDING) || !this.view || !this.#book) return null;
+    const place = position.slice(PENDING.length);
+    try {
+      const cfi = await resolveMoon(this.view, this.#book, place, info.progress?.percent ?? null);
+      if (cfi) this.#moonOrigin = { place, first: null };
+      return cfi;
+    } catch (err) {
+      console.error('moon position', err);
+      return null;
+    }
+  }
+
+  /** Координаты MoonReader сохраняемой позиции (src/reader/moon.ts). */
+  #moon(progress: { position: string; index: number | null; range: Range | null }): string | null {
+    const origin = this.#moonOrigin;
+    if (origin && progress.position === origin.first) return origin.place;
+    if (!this.#book || progress.index === null) return null;
+    try {
+      return moonPlace(this.ref.format, this.#book, progress.index, progress.range);
+    } catch (err) {
+      console.error('moon place', err);
+      return null;
+    }
+  }
+
   /** Позиция из базы → CFI; null — позиция от другой версии разметки (открыть по проценту). */
   decode(position: string | null | undefined): string | null {
     if (!position) return null;
@@ -456,8 +492,15 @@ class ReaderState {
     this.speech.relocated(detail);
     this.#track(detail);
     const position = detail.cfi ? this.#prefix + detail.cfi : null;
+    const origin = this.#moonOrigin;
+    if (origin) {
+      // Первое место после открытия и перевёрстка (reason 'anchor') — то же место из MoonReader;
+      // другое место — читатель ушёл с него.
+      if (origin.first === null || detail.reason === 'anchor') origin.first = position;
+      else if (position !== origin.first) this.#moonOrigin = null;
+    }
     if (position && position !== this.#saved) {
-      this.#pending = { position, percent: detail.fraction ?? 0 };
+      this.#pending = { position, percent: detail.fraction ?? 0, index: detail.section?.current ?? null, range: detail.range };
       clearTimeout(this.#saveTimer);
       this.#saveTimer = setTimeout(() => void this.#flushProgress(), SAVE_DELAY_MS);
     }
@@ -473,9 +516,10 @@ class ReaderState {
     const progress = this.#pending;
     this.#pending = null;
     if (progress && progress.position !== this.#saved) {
+      const saved: ReadingProgress = { position: progress.position, percent: progress.percent, moon: this.#moon(progress) };
       this.#saving = this.#saving.then(() =>
         readerApi
-          .saveProgress(this.ref, progress)
+          .saveProgress(this.ref, saved)
           .then(() => {
             this.#saved = progress.position;
           })

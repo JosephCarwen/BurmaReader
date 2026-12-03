@@ -3,12 +3,14 @@
 pub mod catalog;
 pub mod check;
 pub mod custom;
+pub mod dav;
 pub mod derived;
 pub mod edit;
 pub mod export;
 pub mod files;
 pub mod merge;
 pub mod moon;
+pub mod moon_sync;
 pub mod opf;
 pub mod paths;
 pub mod queries;

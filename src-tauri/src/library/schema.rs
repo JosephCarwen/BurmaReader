@@ -21,6 +21,7 @@ const MIGRATIONS: &[Migration] = &[
     migration_10,
     migration_11,
     migration_12,
+    migration_13,
 ];
 
 fn migration_1(tx: &Transaction<'_>) -> Result<()> {
@@ -80,6 +81,11 @@ fn migration_11(tx: &Transaction<'_>) -> Result<()> {
 
 fn migration_12(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(MIGRATION_12)?;
+    Ok(())
+}
+
+fn migration_13(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(MIGRATION_13)?;
     Ok(())
 }
 
@@ -422,6 +428,31 @@ const MIGRATION_12: &str = r"
 ALTER TABLE formats ADD COLUMN source_key TEXT;
 CREATE INDEX formats_source_key ON formats(source_key);
 ALTER TABLE reading_sessions ADD COLUMN source TEXT;
+";
+
+/// Этап 7: сервер для телефона (crate::server). dav_files — папка WebDAV для синхронизации с
+/// MoonReader (library/dav.rs): файлы как есть; path — путь от корня папки («Apps/Books/x.po»),
+/// parent — путь папки ('' — корень), data NULL — папка, modified — мс, etag — метка версии.
+/// У файлов позиций .po (library/moon_sync.rs) book_id и format — книга и её формат, с которыми
+/// синхронизируется позиция; origin: 'moon' — записал телефон, 'burma' — BurmaReader.
+/// reading_progress.moon — позиция в координатах MoonReader (`глава@часть#смещение`, у PDF —
+/// страница с нуля): её считает читалка, из неё пишется файл .po.
+const MIGRATION_13: &str = r"
+CREATE TABLE dav_files (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    parent TEXT NOT NULL,
+    data BLOB,
+    size INTEGER NOT NULL DEFAULT 0,
+    modified INTEGER NOT NULL,
+    etag TEXT NOT NULL,
+    book_id INTEGER REFERENCES books(id) ON DELETE SET NULL,
+    format TEXT,
+    origin TEXT
+);
+CREATE INDEX dav_files_parent ON dav_files(parent);
+CREATE INDEX dav_files_book ON dav_files(book_id);
+ALTER TABLE reading_progress ADD COLUMN moon TEXT;
 ";
 
 /// Приводит схему к последней версии.

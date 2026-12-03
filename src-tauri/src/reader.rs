@@ -263,11 +263,22 @@ pub async fn save_reading_progress(
     format: String,
     position: String,
     percent: f64,
+    moon: Option<String>,
 ) -> Result<()> {
     let lib = library_for(&state, &library)?;
     let format = parse_format(&format)?;
-    blocking(move || reading::save_progress(&lib.connect()?, id, format, &position, percent, now()))
-        .await
+    blocking(move || {
+        reading::save_progress_moon(
+            &lib.connect()?,
+            id,
+            format,
+            &position,
+            percent,
+            moon.as_deref(),
+            now(),
+        )
+    })
+    .await
 }
 
 /// Событие главному окну: чтение книги изменилось (панель подробностей перечитывает его).

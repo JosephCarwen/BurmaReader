@@ -75,7 +75,7 @@ fn respond<R: Runtime>(app: &AppHandle<R>, path: &str) -> Response<Vec<u8>> {
 }
 
 /// Миниатюра из кэша; если кэш очищен — пересоздаётся из оригинала в папке книги.
-fn load_thumbnail(lib: &Library, id: i64) -> Result<Option<Vec<u8>>> {
+pub(crate) fn load_thumbnail(lib: &Library, id: i64) -> Result<Option<Vec<u8>>> {
     let path = lib.thumb_path(id);
     match fs::read(&path) {
         Ok(bytes) => return Ok(Some(bytes)),

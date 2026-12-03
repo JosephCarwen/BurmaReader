@@ -1,4 +1,4 @@
-import type { Book, Loader, Resolved } from './types';
+import type { Book, Loader, MoonChapter, Resolved } from './types';
 
 /** Файл из манифеста OPF. */
 export interface ManifestItem {
@@ -17,4 +17,6 @@ export class EPUB implements Book {
   /** BurmaReader: файл (или часть файла) тем же загрузчиком, что у разделов; адрес blob. */
   loadItem(item: ManifestItem): Promise<string>;
   unloadItem(item: ManifestItem): void;
+  /** BurmaReader: глава MoonReader каждого раздела (src/reader/moon.ts). */
+  moonChapters?: MoonChapter[];
 }

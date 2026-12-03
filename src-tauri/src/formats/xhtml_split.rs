@@ -44,6 +44,9 @@ pub struct PieceInfo {
     pub start: u32,
     /// Размер части в байтах (для прогресса чтения).
     pub size: usize,
+    /// Знаков текста в части — как считает читалка (src/reader/moon.ts): по ним она находит место
+    /// в главе для MoonReader, не загружая предыдущие части.
+    pub text: u64,
 }
 
 #[derive(Debug)]
@@ -57,6 +60,9 @@ struct Node {
     parent: Option<usize>,
     children: Vec<usize>,
     heading: bool,
+    /// Знаков текста документа до начала элемента и до его конца (TextCount).
+    text_before: u64,
+    text_end: u64,
 }
 
 #[derive(Debug)]
@@ -126,6 +132,7 @@ fn scan(text: &str, shift: usize) -> Option<(Vec<Node>, Vec<Anchor>, usize)> {
     let mut anchors = Vec::new();
     let mut stack: Vec<Option<usize>> = Vec::new();
     let mut root = None;
+    let mut text = TextCount::default();
     loop {
         let before = shift + usize::try_from(reader.buffer_position()).ok()?;
         let event = reader.read_event().ok()?;
@@ -150,6 +157,8 @@ fn scan(text: &str, shift: usize) -> Option<(Vec<Node>, Vec<Anchor>, usize)> {
                         parent,
                         children: Vec::new(),
                         heading,
+                        text_before: text.count,
+                        text_end: text.count,
                     });
                     nodes.len() - 1
                 });
@@ -161,14 +170,24 @@ fn scan(text: &str, shift: usize) -> Option<(Vec<Node>, Vec<Anchor>, usize)> {
                     }
                 }
                 if matches!(event, Event::Start(_)) {
+                    text.open(local.as_ref());
                     stack.push(index);
                 }
             }
             Event::End(_) => {
+                text.close();
                 if let Some(i) = stack.pop()? {
                     nodes[i].content_end = before;
                     nodes[i].end = after;
+                    nodes[i].text_end = text.count;
                 }
+            }
+            // CDATA читалка не считает (TreeWalker SHOW_TEXT его не видит) — и здесь не считается.
+            Event::Text(t) => text.add(t.as_bytes()),
+            Event::GeneralRef(r) => {
+                // Ссылка на знак (&#160;, &amp;, &nbsp;…) — один знак.
+                let c = r.resolve_char_ref().ok().flatten().unwrap_or('x');
+                text.add(c.encode_utf8(&mut [0; 4]).as_bytes());
             }
             Event::Eof => break,
             _ => {}
@@ -244,14 +263,22 @@ pub fn analyze(bytes: &[u8]) -> Option<Split> {
         let parent = nodes[n].parent?;
         container.push(step(nodes[parent].children.iter().position(|&c| c == n)?)?);
     }
+    // Текст части — от начала её первого ребёнка до начала первого ребёнка следующей (то, что до
+    // контейнера, — первой части, после — последней), как в piece_at.
+    let edge = |k: usize| match k {
+        0 => nodes[body].text_before,
+        k if k == ranges.len() => nodes[body].text_end,
+        k => nodes[children[ranges[k].0]].text_before,
+    };
     let mut pieces = Vec::with_capacity(ranges.len());
-    for &(a, b) in &ranges {
+    for (k, &(a, b)) in ranges.iter().enumerate() {
         pieces.push(PieceInfo {
             start: step(a)?,
             size: children[a..b]
                 .iter()
                 .map(|&c| nodes[c].end - nodes[c].start)
                 .sum(),
+            text: edge(k + 1).saturating_sub(edge(k)),
         });
     }
     Some(Split {
@@ -261,6 +288,69 @@ pub fn analyze(bytes: &[u8]) -> Option<Split> {
         ranges,
         anchors,
     })
+}
+
+/// Знаки текста, как их считает читалка (src/reader/moon.ts): текст body без script и style
+/// в единицах UTF-16, пробелы ASCII подряд — один знак, пробелы в начале body — ни одного.
+#[derive(Debug)]
+struct TextCount {
+    count: u64,
+    space: bool,
+    /// Глубина внутри script и style.
+    skip: usize,
+}
+
+impl Default for TextCount {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            space: true,
+            skip: 0,
+        }
+    }
+}
+
+impl TextCount {
+    fn open(&mut self, local: &str) {
+        if self.skip > 0 || matches!(local, "script" | "style") {
+            self.skip += 1;
+        }
+        if local == "body" {
+            self.space = true;
+        }
+    }
+
+    fn close(&mut self) {
+        self.skip = self.skip.saturating_sub(1);
+    }
+
+    /// Текст в UTF-8 как в файле: переводы строк не нормализуются — \r и \n оба пробельные.
+    fn add(&mut self, text: &[u8]) {
+        if self.skip > 0 {
+            return;
+        }
+        for &b in text {
+            match b {
+                b' ' | b'\t' | b'\n' | b'\r' | 0x0C => {
+                    if !self.space {
+                        self.count += 1;
+                        self.space = true;
+                    }
+                }
+                // Продолжение многобайтного знака.
+                0x80..=0xBF => {}
+                // Четырёхбайтный знак — в UTF-16 суррогатная пара.
+                0xF0..=0xF7 => {
+                    self.count += 2;
+                    self.space = false;
+                }
+                _ => {
+                    self.count += 1;
+                    self.space = false;
+                }
+            }
+        }
+    }
 }
 
 impl Split {
@@ -487,6 +577,60 @@ mod tests {
         assert_eq!(anchors[&format!("m{}-19", CHAPTERS - 1)], n - 1);
         let total: usize = info.pieces.iter().map(|p| p.size).sum();
         assert!(total > bytes.len() * 9 / 10);
+    }
+
+    /// Знаки текста body документа целиком (отдельным проходом, без деления на части).
+    fn body_text(doc: &[u8]) -> u64 {
+        let text = std::str::from_utf8(doc).unwrap();
+        let mut reader = Reader::from_str(text);
+        let mut count = TextCount::default();
+        let mut inside = false;
+        loop {
+            match reader.read_event().unwrap() {
+                Event::Start(e) => {
+                    let local = e.local_name();
+                    inside |= local.as_ref() == "body";
+                    count.open(local.as_ref());
+                }
+                Event::End(e) => {
+                    inside &= e.local_name().as_ref() != "body";
+                    count.close();
+                }
+                Event::Text(t) if inside => count.add(t.as_bytes()),
+                Event::GeneralRef(_) if inside => count.add(b"x"),
+                Event::Eof => break,
+                _ => {}
+            }
+        }
+        count.count
+    }
+
+    #[test]
+    fn counts_text_of_pieces() {
+        let src = sample().replace(
+            "<div class=\"book\">",
+            "<div class=\"book\"><script>var x = 1;</script>",
+        );
+        let bytes = src.as_bytes();
+        let split = analyze(bytes).expect("файл делится");
+        let pieces = &split.info.pieces;
+        let sum: u64 = pieces.iter().map(|p| p.text).sum();
+        let whole = body_text(bytes);
+        // Пробелы на стыках частей могут сосчитаться по-разному.
+        assert!(
+            sum.abs_diff(whole) <= pieces.len() as u64,
+            "{sum} / {whole}"
+        );
+        for (k, piece) in pieces.iter().enumerate() {
+            let own = body_text(&split.piece(bytes, k).unwrap());
+            assert!(
+                own.abs_diff(piece.text) <= 2,
+                "часть {k}: {own} / {}",
+                piece.text
+            );
+        }
+        // «Книга» — 5 знаков, заголовок первой главы «Глава 0.» — в первой части.
+        assert!(pieces[0].text > 5 + 8);
     }
 
     #[test]

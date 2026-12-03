@@ -50,6 +50,9 @@ pub enum Error {
     /// Файл — не резервная копия MoonReader (или испорчен).
     #[error("not a MoonReader backup: {0}")]
     MoonBackup(String),
+    /// Порт сервера занят другой программой (или зарезервирован Windows).
+    #[error("port {0} is busy")]
+    PortBusy(u16),
     /// Папку нельзя отслеживать (код — ключ в t.errors).
     #[error("the folder cannot be watched: {0}")]
     WatchFolder(&'static str),
@@ -79,6 +82,7 @@ impl Error {
             Self::InvalidRegex(_) => "invalid_regex",
             Self::NoCover => "no_cover",
             Self::MoonBackup(_) => "moon_backup",
+            Self::PortBusy(_) => "port_busy",
             Self::WatchFolder(code) => code,
             Self::Other(_) => "other",
         }

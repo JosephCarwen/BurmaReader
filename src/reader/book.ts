@@ -7,7 +7,7 @@
 import { EPUB } from '../../vendor/foliate-js/epub.js';
 import * as CFI from '../../vendor/foliate-js/epubcfi.js';
 import { MOBI, type MobiFile } from '../../vendor/foliate-js/mobi.js';
-import type { Book, Loader, Resolved, Section, TocItem } from '../../vendor/foliate-js/types';
+import type { Book, Loader, MoonChapter, Resolved, Section, TocItem } from '../../vendor/foliate-js/types';
 import { bookUrl, type Fb2TocEntry, type ReaderBook, type SplitEntry } from './api';
 import { PDF_PAGE_SIZE } from './progress';
 
@@ -94,14 +94,21 @@ function splitSections(book: EPUB, info: ReaderBook): void {
   const first: number[] = [];
   const planOf: (SplitEntry | undefined)[] = [];
   const sections: Section[] = [];
-  for (const section of book.sections) {
+  const chapters: MoonChapter[] = [];
+  for (const [chapter, section] of book.sections.entries()) {
     first.push(sections.length);
     const item = typeof section.id === 'string' ? book.resources.getItemByHref(section.id) : undefined;
     const plan = item ? plans.get(item.href) : undefined;
     planOf.push(plan);
     if (!item || !plan) {
       sections.push(section);
+      chapters.push({ chapter, before: 0 });
       continue;
+    }
+    let before = 0;
+    for (const piece of plan.pieces) {
+      chapters.push({ chapter, before });
+      before += piece.text;
     }
     plan.pieces.forEach((piece, k) => {
       const pieceItem = { ...item, href: item.href + PIECE + k };
@@ -119,6 +126,7 @@ function splitSections(book: EPUB, info: ReaderBook): void {
     });
   }
   book.sections = sections;
+  book.moonChapters = chapters;
 
   const resolveCFI = book.resolveCFI.bind(book);
   book.resolveCFI = (cfi) => {
@@ -307,6 +315,7 @@ export async function openBook(info: ReaderBook): Promise<Book> {
     case 'EPUB': {
       const book = await new EPUB(epubLoader(info)).init();
       if (info.splits.length) splitSections(book, info);
+      else book.moonChapters = book.sections.map((_, chapter) => ({ chapter, before: 0 }));
       return book;
     }
     case 'FB2':

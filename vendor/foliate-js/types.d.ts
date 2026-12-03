@@ -51,6 +51,14 @@ export interface Book {
   pageText?(index: number): Promise<{ strs: string[]; gaps: boolean[] }>;
   /** BurmaReader: приставка сохраняемых позиций, если CFI зависят не только от файла (MOBI 6). */
   positionPrefix?: string;
+  /** BurmaReader: глава MoonReader каждого раздела EPUB (src/reader/moon.ts). */
+  moonChapters?: MoonChapter[];
+}
+
+/** Раздел EPUB для MoonReader: номер файла в spine и знаков текста до раздела (у частей большого файла). */
+export interface MoonChapter {
+  chapter: number;
+  before: number;
 }
 
 /** Загрузчик файлов архива EPUB. */

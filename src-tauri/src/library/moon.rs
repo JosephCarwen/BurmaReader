@@ -592,7 +592,7 @@ fn file_name(path: &str) -> &str {
 }
 
 /// Имя файла без расширения (у .fb2.zip — без обоих).
-fn stem(name: &str) -> &str {
+pub(super) fn stem(name: &str) -> &str {
     for ext in [".fb2.zip", ".fbz"] {
         let cut = name.len().saturating_sub(ext.len());
         if cut > 0 && name.is_char_boundary(cut) && name[cut..].eq_ignore_ascii_case(ext) {
@@ -603,7 +603,7 @@ fn stem(name: &str) -> &str {
 }
 
 /// Название или имя для сравнения: sort::fold, знаки препинания — пробелы.
-fn title_key(s: &str) -> String {
+pub(super) fn title_key(s: &str) -> String {
     fold(s)
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -612,7 +612,7 @@ fn title_key(s: &str) -> String {
 }
 
 /// Слова имени автора не короче трёх букв: «Пушкин А. С.» и «Александр Пушкин» совпадут.
-fn author_words(s: &str) -> Vec<String> {
+pub(super) fn author_words(s: &str) -> Vec<String> {
     title_key(s)
         .split(' ')
         .filter(|w| w.chars().count() >= 3)
@@ -835,7 +835,7 @@ fn find_book(catalog: &Catalog, file: &MoonFile, format: Format) -> Option<(usiz
 }
 
 /// FB2 и FB2 в zip — одна и та же разметка, позиции и выделения подходят.
-fn same_file_format(a: Format, b: Format) -> bool {
+pub(super) fn same_file_format(a: Format, b: Format) -> bool {
     a == b
         || matches!(
             (a, b),
