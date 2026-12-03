@@ -21,8 +21,8 @@ use crate::error::{Error, Result};
 use crate::formats::Format;
 use crate::formats::fb2_html::Manifest;
 use crate::library::reading::{
-    self, Bookmark, Highlight, HighlightChanges, NewBookmark, NewHighlight, Progress, ReadingSpeed,
-    SavedSession, SessionData,
+    self, Bookmark, FoundPlace, Highlight, HighlightChanges, NewBookmark, NewHighlight, Progress,
+    ReadingSpeed, SavedSession, SessionData,
 };
 use crate::library::shelves::{self, ReadStatus};
 use crate::library::{Library, now};
@@ -348,6 +348,18 @@ pub async fn add_highlight(
     let lib = library_for(&state, &library)?;
     let format = parse_format(&format)?;
     blocking(move || reading::add_highlight(&lib.connect()?, id, format, &highlight, now())).await
+}
+
+/// Места выделений и закладок, перенесённых из MoonReader, которые читалка нашла по тексту.
+#[tauri::command]
+pub async fn resolve_imported(
+    state: State<'_, AppState>,
+    library: String,
+    id: i64,
+    places: Vec<FoundPlace>,
+) -> Result<usize> {
+    let lib = library_for(&state, &library)?;
+    blocking(move || reading::resolve_imported(&mut lib.connect()?, id, &places)).await
 }
 
 #[tauri::command]

@@ -86,11 +86,55 @@ export interface BookReading {
   format: string;
   percent: number;
   finished: boolean;
+  /** Время чтения для скорости (перенесённые из MoonReader дни без слов не считаются). */
   formatMs: number;
+  /** Время своих сессий: по нему — оставшееся время (у перенесённых нет пройденного объёма). */
+  ownMs: number;
   bytes: number;
   chars: number;
   pages: number;
   bookBytes: number;
+}
+
+/** Книга из резервной копии MoonReader (library/moon.rs). */
+export interface MoonBook {
+  /** Имя файла на телефоне. */
+  file: string;
+  title: string;
+  author: string | null;
+  /** Книга библиотеки; null — не найдена. */
+  bookId: number | null;
+  libraryTitle: string | null;
+  matchedBy: 'file' | 'title' | null;
+  /** Формат книги, в который переносятся позиция и выделения. */
+  format: string | null;
+  problem: 'unsupported_format' | 'not_found' | 'stats_only' | null;
+  percent: number | null;
+  highlights: number;
+  /** Из них с заметкой. */
+  notes: number;
+  bookmarks: number;
+  readMs: number;
+  /** Секунды Unix. */
+  lastRead: number | null;
+}
+
+export interface MoonPreview {
+  books: MoonBook[];
+}
+
+/** Что перенесено из MoonReader. */
+export interface MoonSummary {
+  books: number;
+  positions: number;
+  /** Позиции, которые остались прежними: в BurmaReader книгу читали позже. */
+  keptPositions: number;
+  highlights: number;
+  bookmarks: number;
+  /** Перенесённые раньше. */
+  repeated: number;
+  days: number;
+  statuses: number;
 }
 
 /** Чтение за день (ГГГГ-ММ-ДД, местное время). */
@@ -503,6 +547,10 @@ export const api = {
   exportCsv: (ids: number[], path: string) => invoke<number>('export_csv', { ids, path }),
   /** Статистика чтения с from (секунды Unix; null — за всё время). */
   readingStats: (from: number | null) => invoke<ReadingStats>('reading_stats', { from }),
+  /** Что перенесётся из резервной копии MoonReader (.mrpro). */
+  moonPreview: (path: string) => invoke<MoonPreview>('moon_preview', { path }),
+  /** Переносит позиции, закладки, выделения и статистику из резервной копии MoonReader. */
+  moonImport: (path: string) => invoke<MoonSummary>('moon_import', { path }),
   setCoverBytes: (id: number, bytes: Uint8Array) =>
     invoke<number>('set_cover_bytes', bytes, { headers: { 'book-id': String(id) } }),
   /** Выбирает виртуальную библиотеку (null — все книги). */
@@ -540,9 +588,9 @@ export const events = {
   onImportFinished: (cb: (f: ImportFinished) => void): Promise<UnlistenFn> =>
     listen<ImportFinished>('import-finished', (e) => cb(e.payload)),
   onJob: (cb: (job: JobInfo) => void): Promise<UnlistenFn> => listen<JobInfo>('job', (e) => cb(e.payload)),
-  /** Окно читалки сохранило сессию чтения книги. */
-  onReadingChanged: (cb: (bookId: number) => void): Promise<UnlistenFn> =>
-    listen<number>('reading-changed', (e) => cb(e.payload)),
+  /** Окно читалки сохранило сессию чтения книги (null — чтение многих книг: перенос из MoonReader). */
+  onReadingChanged: (cb: (bookId: number | null) => void): Promise<UnlistenFn> =>
+    listen<number | null>('reading-changed', (e) => cb(e.payload)),
 };
 
 const coverBase = navigator.userAgent.includes('Windows') ? 'http://cover.localhost' : 'cover://localhost';

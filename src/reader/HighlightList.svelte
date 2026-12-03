@@ -7,6 +7,7 @@
   import { fmt, t } from '../lib/i18n';
   import type { Highlight } from './api';
   import { colorValue } from './highlights';
+  import { isLost, isPending } from './imported';
   import NoteEditor from './NoteEditor.svelte';
   import { reader } from './state.svelte';
 
@@ -118,7 +119,10 @@
     if (await reader.updateHighlight(highlight.id, { note })) editing = null;
   }
 
-  const meta = (h: Highlight) => [h.chapter, t.reader.percent(h.percent), fmt.unixDate(h.createdAt)].filter(Boolean).join(' · ');
+  /** Место в книге; у перенесённых из MoonReader — пока ищется или не нашлось. */
+  const place = (h: Highlight) =>
+    isPending(h.position) ? t.reader.imported.pending : isLost(h.position) ? t.reader.imported.lost : t.reader.percent(h.percent);
+  const meta = (h: Highlight) => [h.chapter, place(h), fmt.unixDate(h.createdAt)].filter(Boolean).join(' · ');
 </script>
 
 <div class="highlights">

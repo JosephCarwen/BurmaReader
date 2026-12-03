@@ -21,6 +21,7 @@ import {
 import { BookLoadError, openBook } from './book';
 import type { Book } from '../../vendor/foliate-js/types';
 import { colorValue, drawHighlight, highlightsMarkdown, rangeFraction, rangeRect, sectionLookup, type HighlightColor, type Rect } from './highlights';
+import { findImported, importedPage, isImported, isPending, LOST, PENDING, type FoundPlace } from './imported';
 import { BookMap, unitsPerMinute } from './progress';
 import { AutoScroll } from './autoscroll.svelte';
 import { SearchState } from './search.svelte';
@@ -81,7 +82,10 @@ export interface Popup {
 }
 
 /** Выделения по порядку в книге. */
-const byPosition = (a: Highlight, b: Highlight) => a.percent - b.percent || a.id - b.id;
+/** Порядок чтения; перенесённые из MoonReader без места (ищутся или не нашлись) — в конце, как у ядра. */
+type Mark = { id: number; position: string; percent: number };
+const byPosition = (a: Mark, b: Mark) =>
+  Number(isImported(a.position)) - Number(isImported(b.position)) || a.percent - b.percent || a.id - b.id;
 
 /** Пункты оглавления подряд, с вложенными. */
 const flattenToc = (items: TocItem[]): TocItem[] =>
@@ -241,11 +245,16 @@ class ReaderState {
       this.speech.opened(book);
       this.toc = book.toc ?? [];
       this.applySettings(settings.values, settings.colors);
-      await view.init({ lastLocation: this.decode(info.progress?.position) });
-      // Сохранённая позиция не подошла (файл книги заменили) — по проценту или с начала.
+      const saved = this.decode(info.progress?.position);
+      if (saved) await view.init({ lastLocation: saved });
+      // Позиции нет или она не подошла (другая версия разметки, позиция из MoonReader): у страниц из
+      // MoonReader — по номеру страницы, иначе по проценту. view.init без позиции сам открывает начало
+      // книги (после него lastLocation уже есть), поэтому он — только когда нет и процента.
       if (!view.lastLocation) {
-        if (info.progress) await view.goToFraction(info.progress.percent);
-        else await view.next();
+        const page = view.isFixedLayout ? importedPage(info.progress?.position) : null;
+        if (page !== null && page < book.sections.length) await view.goTo(page);
+        else if (info.progress) await view.goToFraction(info.progress.percent);
+        else await view.init({});
       }
       // Страница PDF рисуется в canvas после загрузки фрейма — дожидаемся её.
       await Promise.race([book.rendered?.(), wait(PAGE_WAIT_MS)]);
@@ -261,6 +270,49 @@ class ReaderState {
     await tick();
     await this.#show();
     void this.#initMap();
+    void this.#resolveImported();
+  }
+
+  /** Места выделений и закладок, перенесённых из MoonReader: по тексту, в фоне, один раз. */
+  async #resolveImported(): Promise<void> {
+    const view = this.view;
+    if (!view || this.error) return;
+    if (!this.highlights.some((h) => isPending(h.position)) && !this.bookmarks.some((b) => isPending(b.position))) return;
+    // Сначала — первая страница и ввод читателя.
+    await new Promise((resolve) => requestIdleCallback(resolve, { timeout: 2000 }));
+    try {
+      const places = await findImported(view, this.#prefix, this.highlights, this.bookmarks, () => this.view !== view);
+      if (places.length === 0 || this.view !== view) return;
+      await readerApi.resolveImported(this.ref, places);
+      this.#placeImported(places);
+    } catch (err) {
+      console.error('imported places', err);
+    }
+  }
+
+  /** Найденные места — в списки и на страницу. */
+  #placeImported(places: FoundPlace[]): void {
+    const found = new Map(places.map((p) => [`${p.kind}:${p.id}`, p]));
+    const position = (p: FoundPlace, old: string) => p.position ?? LOST + old.slice(PENDING.length);
+    const placed: Highlight[] = [];
+    this.highlights = this.highlights
+      .map((h) => {
+        const p = found.get(`highlight:${h.id}`);
+        if (!p || !isPending(h.position)) return h;
+        this.#sections.delete(h.id);
+        const next = { ...h, position: position(p, h.position), percent: p.percent, chapter: h.chapter ?? p.chapter };
+        if (p.position) placed.push(next);
+        return next;
+      })
+      .sort(byPosition);
+    this.bookmarks = this.bookmarks
+      .map((b) => {
+        const p = found.get(`bookmark:${b.id}`);
+        if (!p || !isPending(b.position)) return b;
+        return { ...b, position: position(p, b.position), percent: p.percent, label: b.label ?? p.chapter };
+      })
+      .sort(byPosition);
+    for (const highlight of placed) this.#paint(highlight);
   }
 
   /** Границы глав — после показа окна. Уже загруженные разделы уточняются сразу. */
@@ -478,7 +530,8 @@ class ReaderState {
   goToBookmark = (bookmark: Bookmark) => {
     const cfi = this.decode(bookmark.position);
     if (cfi) this.goTo(cfi);
-    else this.goToFraction(bookmark.percent);
+    // Место из MoonReader ещё ищется или не нашлось: процента у него нет.
+    else if (!isImported(bookmark.position)) this.goToFraction(bookmark.percent);
   };
   goToFraction = (fraction: number) =>
     void this.#go('jump', () => this.view?.goToFraction(Math.min(1, Math.max(0, fraction))));
@@ -508,7 +561,7 @@ class ReaderState {
         label,
         excerpt,
       });
-      this.bookmarks = [...this.bookmarks, bookmark].sort((a, b) => a.percent - b.percent || a.id - b.id);
+      this.bookmarks = [...this.bookmarks, bookmark].sort(byPosition);
     } catch (err) {
       console.error('bookmark', err);
     }
@@ -706,7 +759,7 @@ class ReaderState {
   goToHighlight = (highlight: Highlight) => {
     const cfi = this.decode(highlight.position);
     if (cfi) this.goTo(cfi);
-    else this.goToFraction(highlight.percent);
+    else if (!isImported(highlight.position)) this.goToFraction(highlight.percent);
   };
 
   /** Сохраняет выделения в Markdown; путь файла или null (сохранение отменили). */

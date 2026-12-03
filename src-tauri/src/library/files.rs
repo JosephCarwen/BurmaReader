@@ -74,9 +74,16 @@ pub fn add_format(
         return Err(e.into());
     }
     tx.execute(
-        "INSERT INTO formats (book_id, format, file_name, size) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT(book_id, format) DO UPDATE SET file_name = excluded.file_name, size = excluded.size",
-        params![id, format.code(), file_name, i64::try_from(size).unwrap_or(i64::MAX)],
+        "INSERT INTO formats (book_id, format, file_name, size, source_key) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(book_id, format) DO UPDATE SET file_name = excluded.file_name, size = excluded.size,
+             source_key = excluded.source_key",
+        params![
+            id,
+            format.code(),
+            file_name,
+            i64::try_from(size).unwrap_or(i64::MAX),
+            super::moon::source_key(source)
+        ],
     )?;
     if queries::cover_file(&tx, id)?.is_none()
         && let Some(cover) = parsed.cover

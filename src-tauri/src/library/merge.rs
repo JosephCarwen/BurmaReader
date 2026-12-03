@@ -83,8 +83,9 @@ pub fn merge_books(
             );
             cleanup.copy(&other_dir.join(&f.file_name), dir.join(&name))?;
             tx.execute(
-                "INSERT INTO formats (book_id, format, file_name, size) VALUES (?1, ?2, ?3, ?4)",
-                params![target, f.format, name, f.size],
+                "INSERT INTO formats (book_id, format, file_name, size, source_key)
+                 VALUES (?1, ?2, ?3, ?4, (SELECT source_key FROM formats WHERE book_id = ?5 AND format = ?2))",
+                params![target, f.format, name, f.size, other],
             )?;
             // Позиция, закладки и выделения этого формата — к оставшейся книге: файл тот же.
             for table in ["reading_progress", "bookmarks", "highlights"] {

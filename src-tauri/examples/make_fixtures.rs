@@ -305,9 +305,15 @@ fn write_cbz(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
 /// пути по строкам (строка N — файл N.tag). База mrbooks.db — SQLite со схемой Moon+ Reader.
 fn write_mrpro(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     const PREFIX: &str = "com.flyersoft.moonreaderp/";
-    const FB2: &str = "/sdcard/Книги/Иванов_Тихий_сад.fb2.zip";
-    const EPUB: &str = "/sdcard/Книги/Smith - North Wind.epub";
-    const PDF: &str = "/sdcard/Download/Справочник.pdf";
+    // Книги — тестовые файлы библиотеки: FB2 в zip и PDF находятся по имени файла, EPUB — по
+    // названию и автору (файл на телефоне назван иначе). «Тихого сада» в библиотеке нет, DJVU
+    // BurmaReader не открывает, «Не читали» только открывали (позиция в начале) — их не переносят.
+    const FBZ: &str = "/sdcard/Books/fb2_zipped.fb2.zip";
+    const EPUB: &str = "/sdcard/Download/Austen - Pride.epub";
+    const PDF: &str = "/sdcard/Download/meta.pdf";
+    const MISSING: &str = "/sdcard/Книги/Иванов_Тихий_сад.fb2";
+    const DJVU: &str = "/sdcard/Книги/Справочник.djvu";
+    const IDLE: &str = "/sdcard/Книги/Не читали.epub";
 
     let names = [
         "shared_prefs/positions10.xml",
@@ -315,17 +321,27 @@ fn write_mrpro(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         "databases/mrbooks.db",
     ];
 
-    // Позиции: книга — «глава@часть#смещение:процент%»; PDF — «масштаб#x:y@false*страница»,
-    // ключ PDF записан с повтором расширения («.pdfpdf»), ключи в нижнем регистре.
-    let positions = format!(
-        "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    \
-         <string name=\"{}\">3@0#1520:42.5%</string>\n    \
-         <string name=\"{}\">0@0#0:100%</string>\n    \
-         <string name=\"{}pdf\">1.2736912#38.821663:842.161@false*12</string>\n</map>\n",
-        FB2.to_lowercase(),
-        EPUB.to_lowercase(),
-        PDF.to_lowercase()
-    );
+    // Позиции: книга — «глава@часть#смещение:процент%»; PDF и DJVU — «масштаб#x:y@false*страница»
+    // под ключом с повтором расширения («.pdfpdf»), у DJVU есть и «страница:процент%»; ключи в нижнем
+    // регистре.
+    let entries = [
+        (FBZ.to_lowercase(), "3@0#1520:42.5%"),
+        (EPUB.to_lowercase(), "0@0#0:100%"),
+        (
+            format!("{}pdf", PDF.to_lowercase()),
+            "1.2736912#38.821663:842.161@false*0",
+        ),
+        (MISSING.to_lowercase(), "1@0#200:10%"),
+        (DJVU.to_lowercase(), "5:12%"),
+        (format!("{}pdf", DJVU.to_lowercase()), "1.0#0.0:0.0@false*5"),
+        (IDLE.to_lowercase(), "0@0#0:0%"),
+    ];
+    let mut positions =
+        String::from("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n");
+    for (key, value) in &entries {
+        positions.push_str(&format!("    <string name=\"{key}\">{value}</string>\n"));
+    }
+    positions.push_str("</map>\n");
     let theme = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    \
                  <int name=\"fontColor\" value=\"-5592406\" />\n    \
                  <int name=\"backgroundColor\" value=\"-16777216\" />\n</map>\n";
@@ -344,94 +360,151 @@ fn write_mrpro(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
              CREATE TABLE covers2 (_id integer primary key autoincrement, filename text, cover text);",
         )?;
         // addTime — мс Unix строкой; favorite и rate — строки ('' или '0', если не заданы).
-        let books: [(&str, &str, &str, &str, &str, &str); 3] = [
+        let books: [(&str, &str, &str, &str); 6] = [
             (
-                "Тихий сад",
-                FB2,
-                "Иван Иванов",
-                "Повесть о саде.",
-                "Проза",
+                "Пикник на обочине",
+                FBZ,
+                "Борис Стругацкий",
                 "1764000000000",
             ),
-            ("North Wind", EPUB, "John Smith", "", "", "1764100000000"),
-            ("Справочник", PDF, "", "", "", "1764200000000"),
+            ("Pride and Prejudice", EPUB, "Austen Jane", "1764100000000"),
+            ("meta", PDF, "", "1764200000000"),
+            ("Тихий сад", MISSING, "Иван Иванов", "1764300000000"),
+            ("Справочник", DJVU, "", "1764400000000"),
+            ("Не читали", IDLE, "", "1764450000000"),
         ];
-        for (title, file, author, description, category, added) in books {
+        for (title, file, author, added) in books {
             db.execute(
                 "INSERT INTO books (book, filename, lowerFilename, author, description, category, thumbFile,
                                     coverFile, addTime, favorite, downloadUrl, rate, bak1, bak2)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', '', ?7, '', '', '0', '', '')",
-                rusqlite::params![title, file, file.to_lowercase(), author, description, category, added],
+                 VALUES (?1, ?2, ?3, ?4, '', '', '', '', ?5, '', '', '0', '', '')",
+                rusqlite::params![title, file, file.to_lowercase(), author, added],
             )?;
         }
         // Выделения: глава, часть, смещение и длина в тексте главы; цвет — ARGB как знаковое int;
-        // time — мс Unix; bookmark пустой у выделения; original — выделенный текст.
-        // (книга, файл, глава, смещение, длина, цвет, заметка, выделенный текст)
-        type Note<'a> = (&'a str, &'a str, i64, i64, i64, i64, &'a str, &'a str);
-        let notes: [Note<'_>; 3] = [
-            (
-                "Тихий сад",
-                FB2,
-                1,
-                120,
-                24,
-                1_996_532_479,
-                "",
-                "В саду было тихо и светло",
-            ),
-            (
-                "Тихий сад",
-                FB2,
-                3,
-                468,
-                17,
-                -3_368_512,
-                "Запомнить",
-                "Ветер шумел в липах",
-            ),
-            (
-                "North Wind",
-                EPUB,
-                0,
-                170,
-                19,
-                -16_711_936,
-                "",
-                "The north wind blew",
-            ),
+        // time — мс Unix; original — выделенный текст, у закладки пустой (в bookmark — начало
+        // страницы); underline и strikethrough — вид выделения. У PDF глава — номер страницы.
+        struct Note<'a> {
+            book: &'a str,
+            file: &'a str,
+            chapter: i64,
+            position: i64,
+            length: i64,
+            color: i64,
+            bookmark: &'a str,
+            note: &'a str,
+            original: &'a str,
+            underline: i64,
+        }
+        let notes = [
+            Note {
+                book: "Пикник на обочине",
+                file: FBZ,
+                chapter: 1,
+                position: 120,
+                length: 5,
+                color: 1_996_532_479,
+                bookmark: "",
+                note: "",
+                original: "Текст",
+                underline: 0,
+            },
+            Note {
+                book: "Пикник на обочине",
+                file: FBZ,
+                chapter: 3,
+                position: 468,
+                length: 19,
+                color: -3_368_512,
+                bookmark: "",
+                note: "Запомнить",
+                original: "Ветер шумел в липах",
+                underline: 0,
+            },
+            Note {
+                book: "Пикник на обочине",
+                file: FBZ,
+                chapter: 2,
+                position: 0,
+                length: 0,
+                color: 0,
+                bookmark: "Начало второй главы",
+                note: "",
+                original: "",
+                underline: 0,
+            },
+            Note {
+                book: "Pride and Prejudice",
+                file: EPUB,
+                chapter: 0,
+                position: 170,
+                length: 19,
+                color: -16_711_936,
+                bookmark: "",
+                note: "",
+                original: "The north wind blew",
+                underline: 1,
+            },
+            Note {
+                book: "meta",
+                file: PDF,
+                chapter: 0,
+                position: 23,
+                length: 8,
+                color: -256,
+                bookmark: "",
+                note: "Формула",
+                original: "Test PDF",
+                underline: 0,
+            },
+            Note {
+                book: "Тихий сад",
+                file: MISSING,
+                chapter: 1,
+                position: 120,
+                length: 24,
+                color: 1_996_532_479,
+                bookmark: "",
+                note: "",
+                original: "В саду было тихо и светло",
+                underline: 0,
+            },
         ];
-        for (n, (title, file, chapter, position, length, color, note, original)) in
-            notes.into_iter().enumerate()
-        {
+        for (n, note) in notes.iter().enumerate() {
             db.execute(
                 "INSERT INTO notes (book, filename, lowerFilename, lastChapter, lastSplitIndex, lastPosition,
                                     highlightLength, highlightColor, time, bookmark, note, original,
                                     underline, strikethrough, bak)
-                 VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, '', ?9, ?10, 0, 0, '0')",
+                 VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, '0')",
                 rusqlite::params![
-                    title,
-                    file,
-                    file.to_lowercase(),
-                    chapter,
-                    position,
-                    length,
-                    color,
+                    note.book,
+                    note.file,
+                    note.file.to_lowercase(),
+                    note.chapter,
+                    note.position,
+                    note.length,
+                    note.color,
                     1_764_500_000_000_i64 + i64::try_from(n)? * 60_000,
-                    note,
-                    original
+                    note.bookmark,
+                    note.note,
+                    note.original,
+                    note.underline
                 ],
             )?;
         }
         // Статистика: usedTime — мс, readWords — слова; dates — строки «день|мс@слов #процент%»,
         // день — номер дня от 1970-01-01.
-        let stats: [(&str, i64, i64, &str); 2] = [
+        let stats: [(&str, i64, i64, &str); 5] = [
             (
-                FB2,
+                FBZ,
                 5_400_000,
                 9_000,
                 "20420|1800000@3000 #12.0%\n20421|2400000@4000 #30.5%\n20423|1200000@2000 #42.5%\n",
             ),
             (EPUB, 600_000, 1_200, "20425|600000@1200 #100.0%\n"),
+            (PDF, 900_000, 3_000, "20426|900000@3000 #100.0%\n"),
+            (MISSING, 600_000, 1_000, "20410|600000@1000 #10.0%\n"),
+            (DJVU, 300_000, 500, "20411|300000@500 #12.0%\n"),
         ];
         for (file, used, words, dates) in stats {
             db.execute(

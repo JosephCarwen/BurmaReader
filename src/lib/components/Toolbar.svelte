@@ -11,6 +11,7 @@
   import HardDriveDownload from '@lucide/svelte/icons/hard-drive-download';
   import FolderPlus from '@lucide/svelte/icons/folder-plus';
   import Settings from '@lucide/svelte/icons/settings';
+  import Smartphone from '@lucide/svelte/icons/smartphone';
   import SquarePen from '@lucide/svelte/icons/square-pen';
   import Trash from '@lucide/svelte/icons/trash';
   import { actions } from '../actions';
@@ -125,6 +126,10 @@
         <button role="menuitem" onclick={() => choose(actions.stats)}>
           <ChartColumn size={16} />
           {t.stats.open}
+        </button>
+        <button role="menuitem" onclick={() => choose(() => void actions.moonImport())}>
+          <Smartphone size={16} />
+          {t.moon.open}
         </button>
       </div>
     {/if}

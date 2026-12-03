@@ -3,10 +3,14 @@
   import { fmt, t } from '../lib/i18n';
   import type { Bookmark } from './api';
   import { keyLabel } from './controls';
+  import { isLost, isPending } from './imported';
   import { settings } from './settings.svelte';
   import { reader } from './state.svelte';
 
   const bookmarkKey = $derived(settings.values.keys.bookmark[0]);
+  /** Место в книге; у перенесённых из MoonReader — пока ищется или не нашлось. */
+  const place = (b: Bookmark) =>
+    isPending(b.position) ? t.reader.imported.pending : isLost(b.position) ? t.reader.imported.lost : t.reader.percent(b.percent);
 </script>
 
 {#if reader.bookmarks.length === 0}
@@ -19,7 +23,7 @@
         <button class="open" onclick={() => reader.goToBookmark(bookmark)}>
           <span class="head">
             <span class="label">{bookmark.label ?? t.reader.bookmarks}</span>
-            <span class="percent muted">{t.reader.percent(bookmark.percent)}</span>
+            <span class="percent muted">{place(bookmark)}</span>
           </span>
           {#if bookmark.excerpt}
             <span class="excerpt muted">{bookmark.excerpt}</span>

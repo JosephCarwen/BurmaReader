@@ -11,6 +11,10 @@ const num = (n: number) => formatNumber(locale, n);
 const books = (n: number) => pluralize(locale, n, { one: 'книга', few: 'книги', many: 'книг', other: 'книги' });
 const sessionsWord = (n: number) =>
   pluralize(locale, n, { one: 'сессия', few: 'сессии', many: 'сессий', other: 'сессии' });
+const highlightsWord = (n: number) =>
+  pluralize(locale, n, { one: 'выделение', few: 'выделения', many: 'выделений', other: 'выделения' });
+const bookmarksWord = (n: number) =>
+  pluralize(locale, n, { one: 'закладка', few: 'закладки', many: 'закладок', other: 'закладки' });
 /** «у 1 книги», «у 3 книг». */
 const booksGenitive = (n: number) => pluralize(locale, n, { one: 'книги', few: 'книг', many: 'книг', other: 'книги' });
 const percentFormat = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 });
@@ -40,7 +44,7 @@ export const ru = {
     saveMenu: 'Ещё: таблица CSV',
     saveFiles: 'Файлы книг в папку…',
     saveCsv: 'Таблица CSV…',
-    readMenu: 'Ещё: статистика чтения',
+    readMenu: 'Ещё: статистика чтения, перенос из MoonReader',
   },
 
   search: {
@@ -499,6 +503,11 @@ export const ru = {
     page: (n: number) => `Страница ${num(n)}`,
     pageOf: (n: number, total: number) => `Страница ${num(n)} из ${num(total)}`,
     percent: (fraction: number) => `${percentFormat.format(fraction)}`,
+    /** Выделения и закладки из MoonReader: место находится по тексту при первом открытии книги. */
+    imported: {
+      pending: 'место ищется…',
+      lost: 'место в книге не найдено',
+    },
     chapterLeft: (time: string) => `глава: ${time}`,
     bookLeft: (time: string) => `книга: ${time}`,
     chapterLeftHint: 'Осталось до конца главы при вашей скорости чтения',
@@ -812,6 +821,63 @@ export const ru = {
     emptyAll: 'Статистика появится, когда вы почитаете книги: время и скорость чтения читалка считает сама.',
   },
 
+  moon: {
+    open: 'Перенести из MoonReader…',
+    title: 'Перенос из MoonReader',
+    pickTitle: 'Резервная копия MoonReader',
+    filter: 'Резервная копия MoonReader (.mrpro)',
+    intro:
+      'Переносятся позиции чтения, выделения с заметками, закладки и статистика по дням. Книги ищутся ' +
+      'в библиотеке по имени файла, а если не нашлись — по названию и автору.',
+    reading: 'Читаю резервную копию…',
+    summary: (found: number, total: number) =>
+      `Книг с данными в копии: ${num(total)}, из них в библиотеке: ${num(found)}.`,
+    found: 'Будет перенесено',
+    missing: 'Не переносится',
+    byTitle: 'по названию и автору',
+    byTitleHint: (file: string) => `Файл на телефоне: ${file}`,
+    details: (percent: number | null, highlights: number, notes: number, bookmarks: number, time: string | null) =>
+      [
+        percent !== null ? `прочитано ${percentFormat.format(percent)}` : null,
+        highlights > 0
+          ? `${num(highlights)} ${highlightsWord(highlights)}` +
+            (notes > 0 ? ` (${num(notes)} ${pluralize(locale, notes, { one: 'с заметкой', few: 'с заметками', many: 'с заметками', other: 'с заметками' })})` : '')
+          : null,
+        bookmarks > 0 ? `${num(bookmarks)} ${bookmarksWord(bookmarks)}` : null,
+        time ? `${time} чтения` : null,
+      ]
+        .filter(Boolean)
+        .join(', '),
+    problems: {
+      not_found: 'нет в библиотеке',
+      unsupported_format: 'формат не поддерживается',
+      stats_only: 'только статистика: в библиотеке нет этой книги в формате того же вида',
+    } as Record<string, string>,
+    nothing:
+      'В копии нет книг из этой библиотеки. Сначала добавьте в библиотеку книги с телефона: они найдутся по имени ' +
+      'файла, названию и автору.',
+    empty: 'В копии нет позиций чтения, выделений и статистики.',
+    later: 'Места выделений и закладок читалка найдёт по тексту при первом открытии книги.',
+    more: (n: number) => `И ещё ${num(n)} ${books(n)}`,
+    transfer: 'Перенести',
+    transferring: 'Переношу…',
+    cancel: 'Отмена',
+    close: 'Закрыть',
+    done: 'Готово',
+    result: {
+      title: 'Перенесено',
+      books: 'Книги',
+      positions: 'Позиции чтения',
+      kept: (n: number) =>
+        `Позиция осталась прежней у ${num(n)} ${booksGenitive(n)}: в BurmaReader ${n === 1 ? 'её' : 'их'} читали позже, чем в MoonReader.`,
+      highlights: 'Выделения',
+      bookmarks: 'Закладки',
+      days: 'Дни в статистике',
+      statuses: 'Статус «Читаю» или «Прочитано»',
+      repeated: (n: number) => `Перенесённое раньше не повторяется: ${num(n)}.`,
+    },
+  },
+
   exportBooks: {
     title: 'Сохранить на диск',
     books: 'Книги',
@@ -1005,6 +1071,7 @@ export const ru = {
     cancelled: 'Остановлено',
     not_found: 'Книга не найдена',
     invalid_input: 'Недопустимое значение',
+    moon_backup: 'Это не резервная копия MoonReader (.mrpro) или файл повреждён',
     other: 'Что-то пошло не так',
   } as Record<string, string>,
 

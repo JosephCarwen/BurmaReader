@@ -10,6 +10,7 @@
   import ExportDialog from './lib/components/ExportDialog.svelte';
   import ShelfDialog from './lib/components/ShelfDialog.svelte';
   import LibraryCheckDialog from './lib/components/LibraryCheckDialog.svelte';
+  import MoonImportDialog from './lib/components/MoonImportDialog.svelte';
   import ImportReport from './lib/components/ImportReport.svelte';
   import NamedSearchDialog from './lib/components/NamedSearchDialog.svelte';
   import FilterTree from './lib/components/FilterTree.svelte';
@@ -99,6 +100,11 @@
 {/if}
 {#if ui.statsOpen}
   <StatsDialog />
+{/if}
+{#if ui.moonBackup}
+  {#key ui.moonBackup}
+    <MoonImportDialog path={ui.moonBackup} />
+  {/key}
 {/if}
 {#if ui.searchDialog}
   {#key ui.searchDialog}

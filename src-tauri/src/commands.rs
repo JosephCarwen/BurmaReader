@@ -17,6 +17,7 @@ use crate::library::edit::{self, BookChanges, BulkChanges, EditResult};
 use crate::library::export::{self, ExportOptions};
 use crate::library::files;
 use crate::library::merge;
+use crate::library::moon;
 use crate::library::paths::{self, FolderTemplate};
 use crate::library::queries::FormatInfo;
 use crate::library::queries::{self, BookDetails, BookPage, Cursor, FilterCategory, Sort};
@@ -777,6 +778,35 @@ pub fn export_csv(
             job.progress(done, total)
         })
     })
+}
+
+/// Что перенесётся из резервной копии MoonReader (ничего не меняет).
+#[tauri::command]
+pub async fn moon_preview(state: State<'_, AppState>, path: PathBuf) -> Result<moon::Preview> {
+    let lib = state.library()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let backup = moon::Backup::read(&path)?;
+        moon::preview(&lib.connect()?, &backup)
+    })
+    .await
+    .map_err(|e| Error::Other(e.to_string()))?
+}
+
+/// Переносит из резервной копии MoonReader позиции, закладки, выделения и статистику чтения.
+#[tauri::command]
+pub async fn moon_import(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: PathBuf,
+) -> Result<moon::Summary> {
+    let summary = write_in_background(&app, &state, move |lib| {
+        let backup = moon::Backup::read(&path)?;
+        moon::apply(&mut lib.connect()?, &backup, now())
+    })
+    .await?;
+    // Панель подробностей и окно статистики перечитывают чтение.
+    let _ = app.emit(crate::reader::EVENT_READING_CHANGED, Option::<i64>::None);
+    Ok(summary)
 }
 
 /// Статистика чтения с `from` (секунды Unix; None — за всё время).

@@ -85,7 +85,7 @@ export function foldQuery(query: string): string {
   return fold({ strs: [query], gaps: [false] }).folded;
 }
 
-interface Haystack {
+export interface Haystack {
   /** Текст для поиска: строчные, «ё» → «е», без пропускаемых знаков, пробелы слиты. */
   folded: string;
   /** Тот же текст как в книге (регистр, «ё») — для отрывков. */
@@ -97,7 +97,7 @@ interface Haystack {
 
 const utf16 = new TextDecoder('utf-16le');
 
-function fold(text: TextChunks): Haystack {
+export function fold(text: TextChunks): Haystack {
   let total = 0;
   for (const s of text.strs) total += s.length + 1;
   const folded = new Uint16Array(total);
@@ -145,7 +145,7 @@ function fold(text: TextChunks): Haystack {
 }
 
 /** Начала совпадений (без перекрытий). */
-function find(folded: string, query: string): number[] {
+export function find(folded: string, query: string): number[] {
   const starts: number[] = [];
   for (let at = folded.indexOf(query); at >= 0; at = folded.indexOf(query, at + query.length)) starts.push(at);
   return starts;
@@ -213,7 +213,7 @@ export function docText(root: Node): DocText {
   return { nodes, strs, gaps, blocks };
 }
 
-function toRange(doc: Document, text: DocText, h: Haystack, start: number, end: number): Range {
+export function toRange(doc: Document, text: DocText, h: Haystack, start: number, end: number): Range {
   const range = doc.createRange();
   range.setStart(text.nodes[h.chunkOf[start]], h.offsetOf[start]);
   range.setEnd(text.nodes[h.chunkOf[end - 1]], h.offsetOf[end - 1] + 1);
@@ -232,7 +232,7 @@ export function rangesIn(root: Node, query: string): Range[] {
  * Главы совпадений раздела (совпадения — по порядку). Глава меняется редко, а её поиск для одного
  * совпадения перебирает якоря оглавления в документе — поэтому делением пополам.
  */
-function chaptersOf(view: View, index: number, ranges: Range[]): (string | null)[] {
+export function chaptersOf(view: View, index: number, ranges: Range[]): (string | null)[] {
   const items = new Array<TocItem | null>(ranges.length).fill(null);
   const item = (i: number) => (items[i] = view.getProgressOf(index, ranges[i]).tocItem ?? null);
   const fill = (lo: number, hi: number) => {
@@ -254,14 +254,14 @@ function chaptersOf(view: View, index: number, ranges: Range[]): (string | null)
   return items.map((tocItem) => tocItem?.label ?? null);
 }
 
-function yieldToUi(): Promise<void> {
+export function yieldToUi(): Promise<void> {
   const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
   return scheduler?.yield ? scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-type Loaded = { doc: Document; text: DocText } | { doc: null; text: TextChunks } | null;
+export type Loaded = { doc: Document; text: DocText } | { doc: null; text: TextChunks } | null;
 
-async function loadSection(book: Book, index: number): Promise<Loaded> {
+export async function loadSection(book: Book, index: number): Promise<Loaded> {
   const section = book.sections[index];
   if (section.createDocument) {
     const doc = await section.createDocument();

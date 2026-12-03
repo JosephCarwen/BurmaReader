@@ -8,6 +8,7 @@ pub mod edit;
 pub mod export;
 pub mod files;
 pub mod merge;
+pub mod moon;
 pub mod opf;
 pub mod paths;
 pub mod queries;

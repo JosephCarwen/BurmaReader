@@ -1,5 +1,5 @@
 /** Команды панели инструментов и горячих клавиш. */
-import { ask, save } from '@tauri-apps/plugin-dialog';
+import { ask, open, save } from '@tauri-apps/plugin-dialog';
 import { api, type BookRow } from './api';
 import { errorText } from './errors';
 import { t } from './i18n';
@@ -123,6 +123,16 @@ export const actions = {
   /** Статистика чтения. */
   stats(): void {
     ui.statsOpen = true;
+  },
+  /** Перенос из резервной копии MoonReader: выбор файла, затем окно с тем, что перенесётся. */
+  async moonImport(): Promise<void> {
+    const path = await open({
+      title: t.moon.pickTitle,
+      multiple: false,
+      directory: false,
+      filters: [{ name: t.moon.filter, extensions: ['mrpro', 'mrstd'] }],
+    });
+    if (typeof path === 'string') ui.moonBackup = path;
   },
   settings(): void {
     ui.settingsOpen = true;

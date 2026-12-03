@@ -1,6 +1,7 @@
 /** Команды ядра для читалки (src-tauri/src/reader.rs) и адреса файлов книги (book_files.rs). */
 import { invoke } from '@tauri-apps/api/core';
 import type { HighlightColor, HighlightStyle } from './highlights';
+import type { FoundPlace } from './imported';
 
 export type BookFormat = 'EPUB' | 'FB2' | 'FBZ' | 'PDF' | 'MOBI' | 'AZW3' | 'AZW' | 'PRC' | 'CBZ';
 
@@ -213,6 +214,9 @@ export const readerApi = {
   updateHighlight: (library: string, highlight: number, changes: HighlightChanges) =>
     invoke<Highlight>('update_highlight', { library, highlight, changes }),
   removeHighlight: (library: string, highlight: number) => invoke<void>('remove_highlight', { library, highlight }),
+  /** Записывает места выделений и закладок из MoonReader, найденные по тексту; сколько записано. */
+  resolveImported: (ref: BookRef, places: FoundPlace[]) =>
+    invoke<number>('resolve_imported', { library: ref.library, id: ref.id, places }),
   /** Сохраняет текст в файл .md, выбранный в окне сохранения; путь или null (сохранение отменили). */
   exportHighlights: (fileName: string, text: string) => invoke<string | null>('export_highlights', { fileName, text }),
   saveSession: (ref: BookRef, session: SessionData) => invoke<SavedSession>('save_reading_session', { ...ref, session }),

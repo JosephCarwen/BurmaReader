@@ -13,7 +13,7 @@ use crate::error::{Error, Result};
 use crate::formats::Format;
 
 /// Порядок форматов для книги, которую ещё не читали.
-const PREFERRED: [Format; 9] = [
+pub(super) const PREFERRED: [Format; 9] = [
     Format::Epub,
     Format::Fb2,
     Format::Fbz,
@@ -27,8 +27,8 @@ const PREFERRED: [Format; 9] = [
 
 const MAX_POSITION: usize = 4096;
 const MAX_LABEL: usize = 200;
-const MAX_EXCERPT: usize = 300;
-const MAX_HIGHLIGHT: usize = 20_000;
+pub(super) const MAX_EXCERPT: usize = 300;
+pub(super) const MAX_HIGHLIGHT: usize = 20_000;
 const MAX_NOTE: usize = 20_000;
 /// Имя цвета или вида выделения.
 const MAX_NAME: usize = 24;
@@ -217,11 +217,11 @@ pub fn save_progress(
     Ok(())
 }
 
-/// Закладки формата книги в порядке чтения.
+/// Закладки формата книги в порядке чтения; перенесённые из MoonReader без места (`moon:`, `moonx:`) — в конце.
 pub fn bookmarks(conn: &Connection, book_id: i64, format: Format) -> Result<Vec<Bookmark>> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, position, percent, label, excerpt, created_at FROM bookmarks
-         WHERE book_id = ?1 AND format = ?2 ORDER BY percent, id",
+         WHERE book_id = ?1 AND format = ?2 ORDER BY position GLOB 'moon*', percent, id",
     )?;
     let rows = stmt
         .query_map(params![book_id, format.code()], |r| {
@@ -299,11 +299,12 @@ fn highlight_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Highlight> {
     })
 }
 
-/// Выделения формата книги в порядке чтения.
+/// Выделения формата книги в порядке чтения; перенесённые из MoonReader без места — в конце.
 pub fn highlights(conn: &Connection, book_id: i64, format: Format) -> Result<Vec<Highlight>> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, position, percent, color, style, text, note, chapter, created_at, updated_at
-         FROM highlights WHERE book_id = ?1 AND format = ?2 ORDER BY percent, id",
+         FROM highlights WHERE book_id = ?1 AND format = ?2
+         ORDER BY position GLOB 'moon*', percent, id",
     )?;
     let rows = stmt
         .query_map(params![book_id, format.code()], highlight_row)?
@@ -433,12 +434,12 @@ fn check_name<'a>(name: &'a str, field: &str) -> Result<&'a str> {
 }
 
 /// Строка без лишних пробелов, не длиннее max символов; пустая — None.
-fn clip(s: &str, max: usize) -> Option<String> {
+pub(super) fn clip(s: &str, max: usize) -> Option<String> {
     shorten(crate::text::clean(s), max)
 }
 
 /// Текст по абзацам: пробелы внутри строк схлопнуты, пустые строки убраны.
-fn paragraphs(s: &str, max: usize) -> Option<String> {
+pub(super) fn paragraphs(s: &str, max: usize) -> Option<String> {
     let lines: Vec<String> = s
         .lines()
         .map(crate::text::clean)
@@ -663,7 +664,7 @@ pub fn speed(conn: &Connection, book_id: i64, format: Format, now: i64) -> Resul
         .prepare_cached(
             "SELECT coalesce(sum(bytes), 0), coalesce(sum(chars), 0), coalesce(sum(pages), 0),
                     coalesce(sum(active_ms), 0)
-             FROM reading_sessions WHERE book_id = ?1 AND format = ?2",
+             FROM reading_sessions WHERE book_id = ?1 AND format = ?2 AND source IS NULL",
         )?
         .query_row(params![book_id, format.code()], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
@@ -671,7 +672,8 @@ pub fn speed(conn: &Connection, book_id: i64, format: Format, now: i64) -> Resul
     let (all_chars, all_pages, all_ms) = conn
         .prepare_cached(
             "SELECT coalesce(sum(chars), 0), coalesce(sum(pages), 0), coalesce(sum(active_ms), 0)
-             FROM reading_sessions WHERE started_at >= ?1 AND (format IN ('PDF', 'CBZ')) = ?2",
+             FROM reading_sessions WHERE started_at >= ?1 AND (format IN ('PDF', 'CBZ')) = ?2
+                  AND (source IS NULL OR chars > 0 OR pages > 0)",
         )?
         .query_row(params![now - YEAR_SECS, format.is_paged()], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -700,7 +702,11 @@ pub struct BookReading {
     pub format: String,
     pub percent: f64,
     pub finished: bool,
+    /// Время чтения для скорости (перенесённые дни без слов не считаются).
     pub format_ms: i64,
+    /// Время своих сессий: у перенесённых из MoonReader нет пройденного объёма (bytes),
+    /// оставшееся время считается без них.
+    pub own_ms: i64,
     pub bytes: i64,
     pub chars: i64,
     pub pages: i64,
@@ -726,16 +732,18 @@ pub fn book_reading(conn: &Connection, book_id: i64) -> Result<Option<BookReadin
     let Some((format, percent)) = last else {
         return Ok(None);
     };
-    let (format_ms, bytes, chars, pages, book_bytes) = conn
+    let (format_ms, own_ms, bytes, chars, pages, book_bytes) = conn
         .prepare_cached(
-            "SELECT coalesce(sum(active_ms), 0), coalesce(sum(bytes), 0), coalesce(sum(chars), 0),
-                    coalesce(sum(pages), 0),
+            "SELECT coalesce(sum(CASE WHEN source IS NULL OR chars > 0 OR pages > 0 THEN active_ms END), 0),
+                    coalesce(sum(CASE WHEN source IS NULL THEN active_ms END), 0),
+                    coalesce(sum(bytes), 0), coalesce(sum(chars), 0), coalesce(sum(pages), 0),
                     coalesce((SELECT book_bytes FROM reading_sessions
-                               WHERE book_id = ?1 AND format = ?2 ORDER BY ended_at DESC LIMIT 1), 0)
+                               WHERE book_id = ?1 AND format = ?2 AND book_bytes > 0
+                               ORDER BY ended_at DESC LIMIT 1), 0)
              FROM reading_sessions WHERE book_id = ?1 AND format = ?2",
         )?
         .query_row(params![book_id, format], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
         })?;
     Ok(Some(BookReading {
         sessions,
@@ -746,11 +754,66 @@ pub fn book_reading(conn: &Connection, book_id: i64) -> Result<Option<BookReadin
         percent,
         finished: best.is_some_and(|p| p >= FINISHED) || percent >= FINISHED,
         format_ms,
+        own_ms,
         bytes,
         chars,
         pages,
         book_bytes,
     }))
+}
+
+/// Место перенесённого из MoonReader выделения или закладки, которое нашла читалка по тексту.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundPlace {
+    pub kind: PlaceKind,
+    pub id: i64,
+    /// CFI с приставкой разметки; None — текста в книге нет.
+    pub position: Option<String>,
+    pub percent: f64,
+    /// Глава: у выделения — chapter, у закладки — название, если его не было.
+    pub chapter: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlaceKind {
+    Highlight,
+    Bookmark,
+}
+
+/// Записывает найденные места (позиция `moon:…` → CFI; не нашлось — `moonx:…`, читалка больше
+/// не ищет). Выделения и закладки, место которых уже записано, не трогает. Возвращает, сколько записано.
+pub fn resolve_imported(
+    conn: &mut Connection,
+    book_id: i64,
+    places: &[FoundPlace],
+) -> Result<usize> {
+    let tx = conn.transaction()?;
+    let mut changed = 0;
+    for place in places {
+        let position = place.position.as_deref().map(check_position).transpose()?;
+        let percent = check_percent(place.percent)?;
+        let chapter = place.chapter.as_deref().and_then(|s| clip(s, MAX_LABEL));
+        // Приставки — library::moon::UNRESOLVED и LOST.
+        let sql = match place.kind {
+            PlaceKind::Highlight => {
+                "UPDATE highlights SET position = coalesce(?3, 'moonx:' || substr(position, 6)),
+                     percent = ?4, chapter = coalesce(chapter, ?5)
+                 WHERE id = ?1 AND book_id = ?2 AND position GLOB 'moon:*'"
+            }
+            PlaceKind::Bookmark => {
+                "UPDATE bookmarks SET position = coalesce(?3, 'moonx:' || substr(position, 6)),
+                     percent = ?4, label = coalesce(label, ?5)
+                 WHERE id = ?1 AND book_id = ?2 AND position GLOB 'moon:*'"
+            }
+        };
+        changed += tx
+            .prepare_cached(sql)?
+            .execute(params![place.id, book_id, position, percent, chapter])?;
+    }
+    tx.commit()?;
+    Ok(changed)
 }
 
 /// Чтение за день (местное время).
@@ -807,9 +870,11 @@ pub fn stats(conn: &Connection, from: i64, now: i64) -> Result<ReadingStats> {
     let (sessions, ms, text_chars, text_ms, pdf_pages, pdf_ms, books) = conn.query_row(
         "SELECT count(*), coalesce(sum(active_ms), 0),
                 coalesce(sum(CASE WHEN format NOT IN ('PDF', 'CBZ') THEN chars END), 0),
-                coalesce(sum(CASE WHEN format NOT IN ('PDF', 'CBZ') THEN active_ms END), 0),
+                coalesce(sum(CASE WHEN format NOT IN ('PDF', 'CBZ') AND (source IS NULL OR chars > 0)
+                                  THEN active_ms END), 0),
                 coalesce(sum(CASE WHEN format IN ('PDF', 'CBZ') THEN pages END), 0),
-                coalesce(sum(CASE WHEN format IN ('PDF', 'CBZ') THEN active_ms END), 0),
+                coalesce(sum(CASE WHEN format IN ('PDF', 'CBZ') AND (source IS NULL OR pages > 0)
+                                  THEN active_ms END), 0),
                 count(DISTINCT book_id)
          FROM reading_sessions WHERE started_at >= ?1",
         [from],

@@ -20,6 +20,7 @@ const MIGRATIONS: &[Migration] = &[
     migration_9,
     migration_10,
     migration_11,
+    migration_12,
 ];
 
 fn migration_1(tx: &Transaction<'_>) -> Result<()> {
@@ -74,6 +75,11 @@ fn migration_10(tx: &Transaction<'_>) -> Result<()> {
 
 fn migration_11(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(MIGRATION_11)?;
+    Ok(())
+}
+
+fn migration_12(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(MIGRATION_12)?;
     Ok(())
 }
 
@@ -406,6 +412,16 @@ CREATE TABLE watch_files (
     modified INTEGER NOT NULL,
     seen_at INTEGER NOT NULL
 ) WITHOUT ROWID;
+";
+
+/// Этап 7: перенос из MoonReader (library/moon.rs). formats.source_key — имя исходного файла книги
+/// (sort::fold), по нему находятся книги с телефона; у книг, добавленных раньше, его нет.
+/// reading_sessions.source: NULL — свои сессии, 'moon' — дни статистики MoonReader (без пройденного
+/// объёма в единицах читалки: по ним не считается скорость в этой книге).
+const MIGRATION_12: &str = r"
+ALTER TABLE formats ADD COLUMN source_key TEXT;
+CREATE INDEX formats_source_key ON formats(source_key);
+ALTER TABLE reading_sessions ADD COLUMN source TEXT;
 ";
 
 /// Приводит схему к последней версии.

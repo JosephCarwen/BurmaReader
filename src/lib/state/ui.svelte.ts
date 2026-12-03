@@ -49,6 +49,8 @@ class UiState {
   checkOpen = $state(false);
   /** Окно «Статистика чтения». */
   statsOpen = $state(false);
+  /** Окно «Перенос из MoonReader»: путь резервной копии. */
+  moonBackup = $state<string | null>(null);
   shelfDialog = $state<ShelfDialogRequest | null>(null);
   bookMenu = $state<BookMenuRequest | null>(null);
   toast = $state<string | null>(null);

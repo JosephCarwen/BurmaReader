@@ -9,8 +9,8 @@ const SPEED_MS = 60_000;
 
 /** Оставшееся время книги, мс; null — книгу читали слишком мало или уже дочитали. */
 export function bookRemainingMs(r: BookReading): number | null {
-  if (r.finished || r.formatMs < OWN_SPEED_MS || r.bytes <= 0 || r.bookBytes <= 0) return null;
-  return ((1 - r.percent) * r.bookBytes * r.formatMs) / r.bytes;
+  if (r.finished || r.ownMs < OWN_SPEED_MS || r.bytes <= 0 || r.bookBytes <= 0) return null;
+  return ((1 - r.percent) * r.bookBytes * r.ownMs) / r.bytes;
 }
 
 /** Знаков в минуту; null — читали слишком мало. */

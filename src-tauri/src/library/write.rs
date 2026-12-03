@@ -238,13 +238,15 @@ fn add_format(
     );
     cleanup.copy(book.source, dir.join(&file_name))?;
     conn.prepare_cached(
-        "INSERT INTO formats (book_id, format, file_name, size) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO formats (book_id, format, file_name, size, source_key)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
     )?
     .execute(params![
         id,
         book.format.code(),
         file_name,
-        i64::try_from(book.size).unwrap_or(i64::MAX)
+        i64::try_from(book.size).unwrap_or(i64::MAX),
+        super::moon::source_key(book.source)
     ])?;
     Ok(())
 }
