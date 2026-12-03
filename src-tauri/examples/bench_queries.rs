@@ -11,7 +11,7 @@ use std::time::Instant;
 use burmareader_lib::library::queries::{self, Sort, SortColumn};
 use burmareader_lib::library::{Library, custom};
 
-const COLUMNS: [SortColumn; 11] = [
+const COLUMNS: [SortColumn; 13] = [
     SortColumn::Title,
     SortColumn::Authors,
     SortColumn::Series,
@@ -23,6 +23,8 @@ const COLUMNS: [SortColumn; 11] = [
     SortColumn::Publisher,
     SortColumn::Published,
     SortColumn::Language,
+    SortColumn::Status,
+    SortColumn::Shelves,
 ];
 
 const QUERIES: &[&str] = &[
@@ -47,6 +49,9 @@ const QUERIES: &[&str] = &[
     "rating:>=1",
     "language:zz",
     "isbn:999999",
+    "status:читаю",
+    "status:true",
+    "shelf:отпуск",
     "author:\"=нет такого\"",
     "#полка:\"=шкаф 1, полка 1\"",
     "#статус:=прочитано",
