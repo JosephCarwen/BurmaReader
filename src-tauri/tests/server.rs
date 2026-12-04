@@ -440,7 +440,8 @@ fn moonreader_positions_sync_both_ways() {
     );
     assert_eq!(f.host.changed.lock().unwrap().len(), 1);
 
-    // Библиотека → телефон: позиция читалки позже файла — файл переписан, метка та же.
+    // Библиотека → телефон: позиция читалки позже файла — файл переписан со своей меткой
+    // (с меткой телефона MoonReader принял бы позицию за свою).
     let later = burmareader_lib::library::now() + 60;
     reading::save_progress_moon(
         &conn,
@@ -452,7 +453,7 @@ fn moonreader_positions_sync_both_ways() {
         later,
     )
     .unwrap();
-    assert_eq!(f.get(&po).text(), "1703471974608*3@0#10:50.0%");
+    assert_eq!(f.get(&po).text(), format!("{}*3@0#10:50.0%", later * 1000));
     let listing = well_formed(&f.send("PROPFIND", &format!("{CACHE}/"), &[("Depth", "1")], b""));
     assert!(listing.contains(".po</D:href>"), "{listing}");
     // Телефон вернул ту же позицию — это не новое чтение.
