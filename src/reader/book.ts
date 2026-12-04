@@ -9,6 +9,7 @@ import * as CFI from '../../vendor/foliate-js/epubcfi.js';
 import { MOBI, type MobiFile } from '../../vendor/foliate-js/mobi.js';
 import type { Book, Loader, MoonChapter, Resolved, Section, TocItem } from '../../vendor/foliate-js/types';
 import { bookUrl, type Fb2TocEntry, type ReaderBook, type SplitEntry } from './api';
+import { toPng } from './png';
 import { PDF_PAGE_SIZE } from './progress';
 
 export class BookLoadError extends Error {
@@ -292,6 +293,8 @@ function comicBook(info: ReaderBook): Book {
     splitTOCHref: (href: string) => [Number(href), null],
     getTOCFragment: (doc) => doc.documentElement,
     isExternal: (href) => /^\w+:/i.test(href),
+    // Страница в полном разрешении — сама картинка из архива.
+    pageImage: async (index) => toPng(await (await fetchOk(bookUrl(info, pages[index].name))).blob()),
     destroy: () => {
       for (const index of [...loaded.keys()]) forget(index);
     },

@@ -5,6 +5,7 @@
 //! проверяют id библиотеки, чтобы после её смены окно не писало в чужую базу.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -115,6 +116,7 @@ pub async fn open_reader(
         .build();
     match built {
         Ok(window) => {
+            crate::context_menu::limit(&window);
             spawn_show_fallback(window);
             Ok(())
         }
@@ -421,6 +423,68 @@ pub async fn export_highlights(
         let path = path.into_path().map_err(|e| Error::Other(e.to_string()))?;
         std::fs::write(&path, text)?;
         Ok(Some(path.display().to_string()))
+    })
+    .await
+}
+
+/// Файл для картинки (страница PDF или CBZ, картинка из книги), выбранный в окне сохранения, — по
+/// окнам читалки. Путь не приходит из страницы: save_image пишет только сюда.
+static IMAGE_PATHS: Mutex<Option<HashMap<String, PathBuf>>> = Mutex::new(None);
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// Окно сохранения картинки PNG; false — сохранение отменили. Картинку читалка тем временем рисует
+/// и передаёт потом в save_image.
+#[tauri::command]
+pub async fn choose_image_path(window: WebviewWindow, file_name: String) -> Result<bool> {
+    use tauri_plugin_dialog::DialogExt;
+    let name = format!(
+        "{}.png",
+        crate::library::paths::sanitize(&file_name, 120, "page")
+    );
+    blocking(move || {
+        let chosen = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_file_name(name)
+            .add_filter("PNG", &["png"])
+            .blocking_save_file()
+            .map(|path| path.into_path().map_err(|e| Error::Other(e.to_string())))
+            .transpose()?;
+        let mut paths = lock(&IMAGE_PATHS);
+        let paths = paths.get_or_insert_with(HashMap::new);
+        let label = window.label().to_string();
+        Ok(match chosen {
+            Some(path) => {
+                paths.insert(label, path);
+                true
+            }
+            None => {
+                paths.remove(&label);
+                false
+            }
+        })
+    })
+    .await
+}
+
+/// Записывает картинку PNG (тело запроса — её байты) в файл, выбранный в choose_image_path; путь файла.
+#[tauri::command]
+pub async fn save_image(window: WebviewWindow, request: tauri::ipc::Request<'_>) -> Result<String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(Error::Other("PNG bytes expected".into()));
+    };
+    if !bytes.starts_with(PNG_SIGNATURE) {
+        return Err(Error::Other("not a PNG image".into()));
+    }
+    let path = lock(&IMAGE_PATHS)
+        .as_mut()
+        .and_then(|paths| paths.remove(window.label()))
+        .ok_or_else(|| Error::Other("no file chosen".into()))?;
+    let bytes = bytes.clone();
+    blocking(move || {
+        std::fs::write(&path, bytes)?;
+        Ok(path.display().to_string())
     })
     .await
 }

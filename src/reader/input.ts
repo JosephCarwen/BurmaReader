@@ -3,6 +3,8 @@
  * текста мышью. Обработчики висят и на окне, и на документах книги.
  */
 import { keyLabel, comboOf, type Action, type ZoneAction } from './controls';
+import { framePoint } from './highlights';
+import { onContextMenu } from './menu';
 import { DEFAULTS, LIMITS, settings } from './settings.svelte';
 import { reader } from './state.svelte';
 
@@ -224,6 +226,10 @@ export function onMouseUp(e: MouseEvent): void {
 export function closeOverlays(target: Element | null, onPage: boolean): void {
   reader.session.input();
   let closed = false;
+  if (reader.menu && !target?.closest?.('[role="menu"]')) {
+    reader.menu = null;
+    closed = true;
+  }
   if (reader.dictionary.open && !target?.closest?.('.dictionary-card')) {
     reader.dictionary.close();
     closed = true;
@@ -262,12 +268,14 @@ export function onViewClick(e: MouseEvent): void {
   if (!swallowed()) clickZone(e.clientX, e.clientY);
 }
 
-/** Обработчики для каждого загруженного документа книги (раздела или страницы PDF). */
-export function attachDocument(doc: Document): void {
+/** Обработчики для каждого загруженного документа книги (раздела или страницы PDF); index — его номер. */
+export function attachDocument(doc: Document, index: number): void {
   doc.addEventListener('keydown', onKey);
   doc.addEventListener('wheel', onWheel, { passive: false });
   doc.addEventListener('mouseup', onMouseUp);
-  doc.addEventListener('pointerdown', (e) => closeOverlays(e.target as Element | null, true));
+  // Правая кнопка тоже закрывает панели, но щелчка после неё не бывает — следующий щелчок листает.
+  doc.addEventListener('pointerdown', (e) => closeOverlays(e.target as Element | null, e.button === 0));
+  doc.addEventListener('contextmenu', (e) => onContextMenu(doc, index, e));
   // Выделение мышью закончено — панель действий над ним (выделение меняется до конца mouseup).
   doc.addEventListener('pointerup', (e) => {
     if (e.button === 0) setTimeout(() => reader.showSelection(doc));
@@ -284,11 +292,7 @@ export function attachDocument(doc: Document): void {
     if (reader.hitsHighlight(doc, e)) return;
     if ((e.target as Element | null)?.closest?.('a, button, input, select, textarea, audio, video')) return;
     // Страницы PDF масштабируются: координаты документа — в координаты окна.
-    const view = doc.defaultView;
-    const frame = view?.frameElement?.getBoundingClientRect();
-    if (!view || !frame) return;
-    const scaleX = view.innerWidth ? frame.width / view.innerWidth : 1;
-    const scaleY = view.innerHeight ? frame.height / view.innerHeight : 1;
-    clickZone(frame.left + e.clientX * scaleX, frame.top + e.clientY * scaleY);
+    const point = framePoint(doc, e.clientX, e.clientY);
+    if (point) clickZone(point.x, point.y);
   });
 }

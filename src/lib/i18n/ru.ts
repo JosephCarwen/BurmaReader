@@ -519,6 +519,24 @@ export const ru = {
       /** Имя файла экспорта (без расширения). */
       fileName: (title: string) => `${title} — выделения`,
     },
+    /** Меню правой кнопки на странице книги. */
+    menu: {
+      copy: 'Копировать',
+      lookup: 'Найти в словаре',
+      find: 'Найти в книге',
+      copyPage: 'Копировать страницу как картинку',
+      savePage: 'Сохранить страницу как PNG…',
+      copyImage: 'Копировать картинку',
+      saveImage: 'Сохранить картинку как PNG…',
+      pageCopied: 'Страница скопирована в буфер обмена',
+      imageCopied: 'Картинка скопирована в буфер обмена',
+      saved: (path: string) => `Сохранено: ${path}`,
+      copyFailed: 'Не удалось скопировать картинку',
+      saveFailed: 'Не удалось сохранить картинку',
+      /** Имена файлов картинок (без расширения). */
+      pageFile: (title: string, page: number) => `${title} — стр. ${page}`,
+      imageFile: (title: string) => `${title} — картинка`,
+    },
     search: {
       title: 'Поиск',
       placeholder: 'Слово или фраза',

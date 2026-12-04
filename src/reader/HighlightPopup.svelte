@@ -8,6 +8,7 @@
   import Trash from '@lucide/svelte/icons/trash';
   import Underline from '@lucide/svelte/icons/underline';
   import { t } from '../lib/i18n';
+  import { lookupable } from './dictionary.svelte';
   import { colorValue, HIGHLIGHT_COLORS, HIGHLIGHT_STYLES, type HighlightColor } from './highlights';
   import NoteEditor from './NoteEditor.svelte';
   import { settings } from './settings.svelte';
@@ -22,11 +23,7 @@
     const id = popup?.highlight;
     return id == null ? null : (reader.highlights.find((h) => h.id === id) ?? null);
   });
-  /** Короткий текст (слово, выражение) можно перевести в словаре. */
-  const canLookup = $derived.by(() => {
-    const text = (highlight?.text ?? popup?.selection?.text ?? '').trim();
-    return text.length > 0 && text.length <= 80 && text.split(/\s+/).length <= 5;
-  });
+  const canLookup = $derived(lookupable(highlight?.text ?? popup?.selection?.text ?? ''));
   /** Выделенный текст можно сохранить (у PDF — только скопировать). */
   const canSave = $derived(highlight !== null || (popup?.selection?.index ?? null) !== null);
   let width = $state(0);

@@ -221,6 +221,10 @@ export const readerApi = {
     invoke<number>('resolve_imported', { library: ref.library, id: ref.id, places }),
   /** Сохраняет текст в файл .md, выбранный в окне сохранения; путь или null (сохранение отменили). */
   exportHighlights: (fileName: string, text: string) => invoke<string | null>('export_highlights', { fileName, text }),
+  /** Окно сохранения картинки PNG; false — сохранение отменили (выбранный файл ядро помнит для saveImage). */
+  chooseImagePath: (fileName: string) => invoke<boolean>('choose_image_path', { fileName }),
+  /** Записывает PNG в файл, выбранный в chooseImagePath; путь файла. */
+  saveImage: (png: Uint8Array) => invoke<string>('save_image', png),
   saveSession: (ref: BookRef, session: SessionData) => invoke<SavedSession>('save_reading_session', { ...ref, session }),
   setStatus: (ref: BookRef, status: ReadStatus) =>
     invoke<void>('set_reading_status', { library: ref.library, id: ref.id, status }),

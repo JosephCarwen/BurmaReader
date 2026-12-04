@@ -7,12 +7,20 @@
   const notice = reader.statusNotice;
 </script>
 
-<!-- «Книга отмечена как прочитанная» с отменой: сверху, чтобы не закрывать панели чтения вслух и автопрокрутки. -->
+<!-- «Книга отмечена как прочитанная» с отменой и короткие сообщения (картинка скопирована, файл сохранён):
+     сверху, чтобы не закрывать панели чтения вслух и автопрокрутки. -->
 {#if notice.change}
   <div class="status-notice" role="status">
     <span>{strings.read}</span>
     <button class="button" onclick={() => notice.undo()}>{strings.undo}</button>
     <button class="icon-button" title={strings.close} aria-label={strings.close} onclick={() => notice.close()}>
+      <X size={16} />
+    </button>
+  </div>
+{:else if reader.toast}
+  <div class="status-notice" role="status">
+    <span class="toast">{reader.toast}</span>
+    <button class="icon-button" title={strings.close} aria-label={strings.close} onclick={() => reader.hideToast()}>
       <X size={16} />
     </button>
   </div>
@@ -36,5 +44,10 @@
     box-shadow: var(--shadow);
     font-size: 13px;
     transform: translateX(-50%);
+  }
+
+  /* Путь сохранённого файла бывает длинным. */
+  .toast {
+    overflow-wrap: anywhere;
   }
 </style>

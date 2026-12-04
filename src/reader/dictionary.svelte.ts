@@ -7,6 +7,12 @@ import type { Rect } from './highlights';
 /** Шагов «Назад» не больше. */
 const MAX_HISTORY = 50;
 
+/** Короткий текст (слово, выражение) можно перевести в словаре. */
+export function lookupable(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.length > 0 && trimmed.length <= 80 && trimmed.split(/\s+/).length <= 5;
+}
+
 export class Dictionary {
   /** Где слово, в координатах окна; null — карточка закрыта. */
   anchor = $state<Rect | null>(null);

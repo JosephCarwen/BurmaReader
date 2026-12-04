@@ -121,6 +121,16 @@ export function rangeRect(range: Range, visible: DOMRect): Rect | null {
   return out;
 }
 
+/** Точка в документе книги (фрейм раздела или масштабированная страница PDF) — в координатах окна. */
+export function framePoint(doc: Document, x: number, y: number): { x: number; y: number } | null {
+  const win = doc.defaultView;
+  const frame = win?.frameElement?.getBoundingClientRect();
+  if (!win || !frame) return null;
+  const sx = win.innerWidth ? frame.width / win.innerWidth : 1;
+  const sy = win.innerHeight ? frame.height / win.innerHeight : 1;
+  return { x: frame.left + x * sx, y: frame.top + y * sy };
+}
+
 /**
  * Начало диапазона в книге, 0–1: доли разделов по размеру (как у положения чтения в foliate-js)
  * и доля текста раздела до начала диапазона.

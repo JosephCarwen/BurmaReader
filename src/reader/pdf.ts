@@ -10,6 +10,7 @@ import type * as PdfJs from 'pdfjs-dist';
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import type { Book, FixedPage, TocItem } from '../../vendor/foliate-js/types';
 import { bookUrl, type BookRef, type ReaderBook } from './api';
+import { bitmapPng } from './png';
 import { PDF_PAGE_SIZE } from './progress';
 import { TEXT_LAYER_EVENT } from './search';
 
@@ -235,6 +236,89 @@ async function renderPage(lib: PdfLib, page: PDFPageProxy, doc: Document, zoom: 
   }
 }
 
+/** Страница картинкой без скана — в 300 точек на дюйм (пункт PDF — 1/72 дюйма). */
+const PRINT_SCALE = 300 / 72;
+/** Больше стольких точек страница картинкой не рисуется (A4 в 600 точек на дюйм — 35 млн). */
+const MAX_PIXELS = 36e6;
+/** Картинка, которая занимает столько страницы или больше, — скан страницы. */
+const SCAN_SHARE = 0.5;
+
+type Matrix = [number, number, number, number, number, number];
+
+/** Преобразование PDF: сначала m, затем base. */
+function multiply(base: Matrix, m: ArrayLike<number>): Matrix {
+  const [a, b, c, d, e, f] = base;
+  return [
+    a * m[0] + c * m[1],
+    b * m[0] + d * m[1],
+    a * m[2] + c * m[3],
+    b * m[2] + d * m[3],
+    a * m[4] + c * m[5] + e,
+    b * m[4] + d * m[5] + f,
+  ];
+}
+
+/**
+ * Разрешение скана страницы — точек картинки на пункт страницы; null — скана нет. Скан — картинка
+ * не меньше половины страницы; её место на странице — по преобразованиям из списка операций pdf.js.
+ */
+async function scanScale(lib: PdfLib, page: PDFPageProxy): Promise<number | null> {
+  const { OPS } = lib;
+  const { fnArray, argsArray } = await page.getOperatorList({ annotationMode: lib.AnnotationMode.DISABLE });
+  const [x0, y0, x1, y1] = page.view;
+  const pageArea = Math.abs((x1 - x0) * (y1 - y0));
+  let m: Matrix = [1, 0, 0, 1, 0, 0];
+  const stack: Matrix[] = [];
+  let best: number | null = null;
+  for (let i = 0; i < fnArray.length; i++) {
+    const fn = fnArray[i];
+    const args = argsArray[i] as unknown[] | null;
+    if (fn === OPS.save) stack.push(m);
+    else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) m = stack.pop() ?? m;
+    else if (fn === OPS.transform && args?.length === 6) m = multiply(m, args as number[]);
+    else if (fn === OPS.paintFormXObjectBegin) {
+      stack.push(m);
+      const matrix = args?.[0] as number[] | null | undefined;
+      if (matrix?.length === 6) m = multiply(m, matrix);
+    } else {
+      let size: { width?: number; height?: number } | undefined;
+      if (fn === OPS.paintImageXObject) size = { width: Number(args?.[1]), height: Number(args?.[2]) };
+      else if (fn === OPS.paintInlineImageXObject || fn === OPS.paintImageMaskXObject) size = args?.[0] as typeof size;
+      if (!size?.width || !size.height) continue;
+      // Картинка рисуется в квадрат 1×1: её стороны на странице — столбцы матрицы.
+      if (Math.abs(m[0] * m[3] - m[1] * m[2]) < pageArea * SCAN_SHARE) continue;
+      const scale = Math.max(size.width / Math.hypot(m[0], m[1]), size.height / Math.hypot(m[2], m[3]));
+      if (Number.isFinite(scale)) best = Math.max(best ?? 0, scale);
+    }
+  }
+  return best;
+}
+
+/** Страница картинкой PNG в полном разрешении: у скана — в разрешении скана, иначе 300 точек на дюйм. */
+async function pageImage(lib: PdfLib, page: PDFPageProxy): Promise<Blob> {
+  const base = page.getViewport({ scale: 1 });
+  const scan = await scanScale(lib, page).catch((err: unknown) => {
+    console.error('pdf scan scale', err);
+    return null;
+  });
+  const scale = Math.min(scan ?? PRINT_SCALE, Math.sqrt(MAX_PIXELS / (base.width * base.height)));
+  const viewport = page.getViewport({ scale });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(viewport.width));
+  canvas.height = Math.max(1, Math.round(viewport.height));
+  let bitmap: ImageBitmap;
+  try {
+    await page.render({ canvas, viewport }).promise;
+    bitmap = await createImageBitmap(canvas);
+  } finally {
+    // Холст страницы — десятки мегабайт: освобождаются сразу.
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+  // PNG кодирует отдельный поток: окно не останавливается.
+  return bitmapPng(bitmap);
+}
+
 function pageDocument(page: PDFPageProxy): string {
   const { width, height } = page.getViewport({ scale: 1 });
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8">
@@ -352,6 +436,7 @@ export async function makePdf(info: ReaderBook): Promise<Book> {
     rendered: async () => {
       await Promise.all(drawing);
     },
+    pageImage: async (index) => pageImage(lib, await getPage(index)),
     destroy: () => {
       for (const url of urls.values()) URL.revokeObjectURL(url);
       void pdf.loadingTask.destroy();

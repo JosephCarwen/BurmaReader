@@ -15,6 +15,7 @@
   import TypeIcon from '@lucide/svelte/icons/type';
   import { onMount, tick } from 'svelte';
   import type { TocItem } from '../../vendor/foliate-js/view.js';
+  import ContextMenu from '../lib/components/ContextMenu.svelte';
   import { t } from '../lib/i18n';
   import BookmarkList from './BookmarkList.svelte';
   import HighlightList from './HighlightList.svelte';
@@ -297,6 +298,11 @@
     <AutoScrollBar />
     <ReadAloudBar />
     <StatusNotice />
+    {#if reader.menu}
+      {#key reader.menu}
+        <ContextMenu x={reader.menu.x} y={reader.menu.y} items={reader.menu.items} onclose={() => (reader.menu = null)} />
+      {/key}
+    {/if}
   </main>
 
   <footer class="bar bottom">

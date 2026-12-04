@@ -5,6 +5,7 @@ mod backup;
 pub mod book_files;
 mod commands;
 mod config;
+mod context_menu;
 pub mod covers;
 pub mod device;
 pub mod dict;
@@ -105,6 +106,8 @@ pub fn run() {
             reader::remove_highlight,
             reader::resolve_imported,
             reader::export_highlights,
+            reader::choose_image_path,
+            reader::save_image,
             dict::service::dictionaries,
             dict::service::set_dictionaries_folder,
             dict::service::rescan_dictionaries,

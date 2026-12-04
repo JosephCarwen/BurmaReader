@@ -49,6 +49,8 @@ export interface Book {
   rendered?(): Promise<void>;
   /** BurmaReader: текст страницы для поиска (у PDF, где у страниц нет документа с текстом). */
   pageText?(index: number): Promise<{ strs: string[]; gaps: boolean[] }>;
+  /** BurmaReader: страница фиксированной вёрстки картинкой PNG в полном разрешении (PDF, CBZ). */
+  pageImage?(index: number): Promise<Blob>;
   /** BurmaReader: приставка сохраняемых позиций, если CFI зависят не только от файла (MOBI 6). */
   positionPrefix?: string;
   /** BurmaReader: глава MoonReader каждого раздела EPUB (src/reader/moon.ts). */

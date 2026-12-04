@@ -36,6 +36,11 @@
     return () => search.hide();
   });
 
+  // Поиск начали не из строки (меню страницы «Найти в книге») — его текст в строке.
+  $effect(() => {
+    if (search.query) text = search.query;
+  });
+
   // Открытие вкладки и Ctrl+F — фокус в строку поиска, текст выделен.
   $effect(() => {
     void reader.searchFocus;

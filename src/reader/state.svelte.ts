@@ -20,6 +20,7 @@ import {
 } from './api';
 import { BookLoadError, openBook } from './book';
 import type { Book } from '../../vendor/foliate-js/types';
+import type { MenuEntry } from '../lib/components/ContextMenu.svelte';
 import { colorValue, drawHighlight, highlightsMarkdown, rangeFraction, rangeRect, sectionLookup, type HighlightColor, type Rect } from './highlights';
 import { findImported, importedPage, isImported, isPending, LOST, PENDING, type FoundPlace } from './imported';
 import { moonPlace, resolveMoon } from './moon';
@@ -45,6 +46,8 @@ const CLOSE_WAIT_MS = 600;
 /** Сдвиг вперёд больше стольких страниц (и больше MIN_JUMP единиц размера) — переход, а не чтение. */
 const MAX_TURN_PAGES = 3;
 const MIN_JUMP = 12_000;
+/** Столько держится короткое сообщение вверху окна. */
+const TOAST_MS = 5000;
 
 /** Отметки времени открытия (performance.now(), мс) — для замеров. */
 export interface Timings {
@@ -113,6 +116,11 @@ class ReaderState {
   bookmarks = $state.raw<Bookmark[]>([]);
   highlights = $state.raw<Highlight[]>([]);
   popup = $state.raw<Popup | null>(null);
+  /** Меню правой кнопки на странице (menu.ts); x, y — в координатах окна. */
+  menu = $state.raw<{ x: number; y: number; items: MenuEntry[] } | null>(null);
+  /** Короткое сообщение вверху окна (картинка скопирована, файл сохранён, ошибка); исчезает само. */
+  toast = $state<string | null>(null);
+  #toastTimer: ReturnType<typeof setTimeout> | undefined;
   fixedLayout = $state(false);
   canGoBack = $state(false);
   canGoForward = $state(false);
@@ -163,8 +171,8 @@ class ReaderState {
   }
 
   view: View | null = null;
-  /** Вызывается для каждого загруженного документа книги (обработчики клавиш и мыши). */
-  onDocument: ((doc: Document) => void) | null = null;
+  /** Вызывается для каждого загруженного документа книги (обработчики клавиш и мыши); index — номер раздела или страницы. */
+  onDocument: ((doc: Document, index: number) => void) | null = null;
   timings: Timings = { script: 0 };
   /** Применённые стили и вёрстка книги (styleKey и число колонок). */
   #applied: string | null = null;
@@ -228,7 +236,7 @@ class ReaderState {
       this.view = view;
       view.addEventListener('relocate', (e) => this.#onRelocate(e.detail));
       view.addEventListener('load', (e) => {
-        this.onDocument?.(e.detail.doc);
+        this.onDocument?.(e.detail.doc, e.detail.index);
         this.#refine(e.detail.doc, e.detail.index);
         this.search.attach(e.detail.doc, e.detail.index);
         this.speech.attach(e.detail.doc, e.detail.index);
@@ -791,6 +799,17 @@ class ReaderState {
     } catch (err) {
       console.error('highlight', err);
     }
+  }
+
+  showToast(text: string): void {
+    this.toast = text;
+    clearTimeout(this.#toastTimer);
+    this.#toastTimer = setTimeout(() => (this.toast = null), TOAST_MS);
+  }
+
+  hideToast(): void {
+    clearTimeout(this.#toastTimer);
+    this.toast = null;
   }
 
   /** Вкладка поиска и фокус в строке поиска. */
