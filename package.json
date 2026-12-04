@@ -12,7 +12,8 @@
     "bench:startup": "node scripts/bench-startup.mjs",
     "bench:import": "node scripts/bench-import.mjs",
     "bench:library": "node scripts/bench-library.mjs",
-    "bench:reader": "node scripts/bench-reader.mjs"
+    "bench:reader": "node scripts/bench-reader.mjs",
+    "release": "node scripts/release.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.2",

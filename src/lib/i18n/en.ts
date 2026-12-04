@@ -545,6 +545,18 @@ export const en: Strings = {
     close: 'Close',
   },
 
+  update: {
+    title: 'Updates',
+    atStartup: 'Check for updates at startup',
+    checkNow: 'Check now',
+    checking: 'Checking…',
+    upToDate: 'You have the latest version',
+    version: (v: string) => `Version ${v}`,
+    available: (v: string) => `Update ${v} available — install`,
+    downloading: 'Downloading the update…',
+    progress: (percent: number) => `Downloading the update: ${percent}%`,
+  },
+
   openWith: {
     failed: (file: string, error: string) => `Could not open “${file}”: ${error}`,
   },

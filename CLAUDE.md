@@ -246,6 +246,15 @@ Calibre умеет всё, но жутко тормозит: долгий зап
   только в окне (readerApi их не пишет). «Добавить в библиотеку» — обычный импорт (`add_external_book`),
   перенос позиции, закладок и выделений, затем `replace_reader` открывает окно книги библиотеки и
   закрывает это. Связь форматов — `bundle.fileAssociations` в tauri.conf.json (установщик NSIS).
+- Автообновление — src-tauri/src/update.rs (tauri-plugin-updater, TLS Windows): latest.json —
+  `github.com/JosephCarwen/BurmaReader/releases/latest/download/latest.json`, открытый ключ — plugins.updater.pubkey
+  в tauri.conf.json, закрытый — у автора (`%USERPROFILE%\.tauri\burmareader.key` или TAURI_SIGNING_PRIVATE_KEY).
+  Проверка — через 8 с после запуска, только release-сборка, не при BURMA_LIBRARY_DIR и BURMA_NO_UPDATE (замеры,
+  проверки); выключается в настройках (`skipUpdateCheck` в settings.json). Нет выпуска — «последняя версия».
+  Установка — по кнопке в строке состояния (NSIS passive, программа закрывается). `createUpdaterArtifacts`:
+  `npx tauri build` с установщиком требует ключ (`--no-bundle` — нет). Выпуск — `npm run release -- --notes "…"`
+  (scripts/release.mjs: установщик и latest.json в release/v<версия>/, загрузить в выпуск GitHub с тегом v<версия>);
+  перед выпуском поднять version в tauri.conf.json.
 - Языки интерфейса — src/lib/i18n/ru.ts и en.ts (тип `Strings = typeof ru`: новый ключ в ru.ts без en.ts
   не соберётся). Язык — localStorage `burma.lang` (общий у главного окна и читалок, читается синхронно
   до первых строк), по умолчанию русский; смена в настройках перезагружает главное окно, окна читалки —

@@ -760,7 +760,25 @@ export const api = {
   /** Открывает книгу в окне читалки; без формата ядро выберет его само. */
   openReader: (id: number, format: string | null = null) =>
     invoke<void>('open_reader', { id, format, requestedAt: performance.timeOrigin + performance.now() }),
+  /** Автообновление (src-tauri/src/update.rs). */
+  updateStatus: () => invoke<UpdateInfo | null>('update_status'),
+  checkUpdate: () => invoke<UpdateInfo | null>('check_update'),
+  installUpdate: () => invoke<void>('install_update'),
+  updateCheckEnabled: () => invoke<boolean>('update_check_enabled'),
+  setUpdateCheck: (enabled: boolean) => invoke<void>('set_update_check', { enabled }),
 };
+
+/** Найденное обновление программы. */
+export interface UpdateInfo {
+  version: string;
+  current: string;
+  notes: string | null;
+}
+
+export interface UpdateProgress {
+  received: number;
+  total: number | null;
+}
 
 export const events = {
   /** Идёт индексация словарей (прогресс) или словари изменились (null). */
@@ -777,6 +795,10 @@ export const events = {
     listen<number | null>('reading-changed', (e) => cb(e.payload)),
   /** Подключили или отключили устройство (слежение — после первого api.devices()). */
   onDevicesChanged: (cb: () => void): Promise<UnlistenFn> => listen('devices-changed', () => cb()),
+  onUpdateAvailable: (cb: (info: UpdateInfo) => void): Promise<UnlistenFn> =>
+    listen<UpdateInfo>('update-available', (e) => cb(e.payload)),
+  onUpdateProgress: (cb: (p: UpdateProgress) => void): Promise<UnlistenFn> =>
+    listen<UpdateProgress>('update-progress', (e) => cb(e.payload)),
   /** Книга из Проводника не открылась (src-tauri/src/open_with.rs): имя файла и ошибка ядра. */
   onOpenFailed: (cb: (file: string, error: ApiError) => void): Promise<UnlistenFn> =>
     listen<ApiError & { file: string }>('open-failed', (e) => cb(e.payload.file, e.payload)),

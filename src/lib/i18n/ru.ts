@@ -552,6 +552,19 @@ export const ru = {
     close: 'Закрыть',
   },
 
+  /** Обновление программы. */
+  update: {
+    title: 'Обновления',
+    atStartup: 'Проверять обновления при запуске',
+    checkNow: 'Проверить сейчас',
+    checking: 'Проверяю…',
+    upToDate: 'Установлена последняя версия',
+    version: (v: string) => `Версия ${v}`,
+    available: (v: string) => `Доступно обновление ${v} — установить`,
+    downloading: 'Загружаю обновление…',
+    progress: (percent: number) => `Загружаю обновление: ${percent} %`,
+  },
+
   /** Книга из Проводника («Открыть с помощью»). */
   openWith: {
     failed: (file: string, error: string) => `Не удалось открыть «${file}»: ${error}`,

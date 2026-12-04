@@ -21,6 +21,9 @@ pub struct Settings {
     pub online: OnlineSettings,
     #[serde(default)]
     pub devices: DeviceSettings,
+    /// Не искать обновления при запуске (crate::update).
+    #[serde(default)]
+    pub skip_update_check: bool,
 }
 
 /// Отправка на устройство (crate::device).

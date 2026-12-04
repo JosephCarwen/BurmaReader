@@ -25,6 +25,8 @@
   import OnlineSources from './OnlineSources.svelte';
   import ServerSettings from './ServerSettings.svelte';
   import { ui } from '../state/ui.svelte';
+  import { appUpdate } from '../state/update.svelte';
+  import { getVersion } from '@tauri-apps/api/app';
 
   let dialog: HTMLDialogElement;
 
@@ -45,6 +47,30 @@
   let libraryError = $state<string | null>(null);
 
   onMount(() => dialog.showModal());
+
+  // --- Обновления (src-tauri/src/update.rs) ---
+  let updateCheck = $state(true);
+  let updateChecking = $state(false);
+  let updateResult = $state<string | null>(null);
+  let appVersion = $state('');
+  onMount(() => {
+    void getVersion().then((v) => (appVersion = v));
+    void api.updateCheckEnabled().then((on) => (updateCheck = on));
+  });
+
+  async function checkUpdateNow() {
+    updateChecking = true;
+    updateResult = t.update.checking;
+    try {
+      const info = await api.checkUpdate();
+      appUpdate.info = info;
+      updateResult = info ? t.update.available(info.version) : t.update.upToDate;
+    } catch (err) {
+      updateResult = errorText(err);
+    } finally {
+      updateChecking = false;
+    }
+  }
 
   async function chooseLibrary() {
     const path = await open({ directory: true, multiple: false, title: t.settings.library });
@@ -413,6 +439,25 @@
           {t.settings.shortcutsButton}
         </button>
       </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>{t.update.title}</legend>
+      <div class="path-row">
+        <label class="grow">
+          <input
+            type="checkbox"
+            checked={updateCheck}
+            onchange={(e) => {
+              updateCheck = e.currentTarget.checked;
+              void api.setUpdateCheck(updateCheck).catch((err: unknown) => ui.notify(errorText(err)));
+            }}
+          />
+          {t.update.atStartup}
+        </label>
+        <button type="button" class="button" disabled={updateChecking} onclick={checkUpdateNow}>{t.update.checkNow}</button>
+      </div>
+      <p class="muted note">{t.update.version(appVersion)}{updateResult ? ` · ${updateResult}` : ''}</p>
     </fieldset>
 
     <fieldset>

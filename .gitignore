@@ -17,3 +17,7 @@ bench-data/
 .idea/
 Thumbs.db
 .DS_Store
+/release
+# Ключи подписи обновлений — никогда не в репозиторий.
+*.key
+/%USERPROFILE%

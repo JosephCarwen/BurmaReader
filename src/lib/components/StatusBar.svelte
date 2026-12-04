@@ -13,6 +13,8 @@
   import { layout } from '../state/layout.svelte';
   import { library } from '../state/library.svelte';
   import { theme } from '../state/theme.svelte';
+  import { appUpdate } from '../state/update.svelte';
+  import Download from '@lucide/svelte/icons/download';
 
   const dark = $derived(theme.effective === 'dark');
   const progress = $derived(importer.progress);
@@ -64,6 +66,19 @@
   {/if}
 
   <div class="spacer"></div>
+
+  {#if appUpdate.info}
+    {#if appUpdate.installing}
+      <span class="update" role="status">
+        {appUpdate.progress === null ? t.update.downloading : t.update.progress(Math.round(appUpdate.progress * 100))}
+      </span>
+    {:else}
+      <button class="icon-button update" title={appUpdate.info.notes ?? undefined} onclick={() => void appUpdate.install()}>
+        <Download size={14} />
+        <span>{t.update.available(appUpdate.info.version)}</span>
+      </button>
+    {/if}
+  {/if}
 
   <button
     class="icon-button"
@@ -168,6 +183,13 @@
 
   .sep {
     padding: 0 2px;
+  }
+
+  .update {
+    margin-right: 8px;
+    padding: 0 6px;
+    color: var(--accent);
+    font-size: 12px;
   }
 
   .spacer {

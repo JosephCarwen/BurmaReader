@@ -28,6 +28,7 @@ pub mod server;
 mod state;
 pub mod text;
 pub mod time;
+mod update;
 pub mod watch;
 mod window;
 
@@ -53,6 +54,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol("cover", protocol::cover)
         .register_asynchronous_uri_scheme_protocol("book", protocol::book)
         .invoke_handler(tauri::generate_handler![
@@ -107,6 +109,11 @@ pub fn run() {
             reader::open_reader,
             reader::replace_reader,
             open_with::add_external_book,
+            update::update_status,
+            update::check_update,
+            update::install_update,
+            update::update_check_enabled,
+            update::set_update_check,
             reader::reader_ready,
             reader::set_reader_look,
             reader::reader_book,
@@ -173,6 +180,7 @@ pub fn run() {
             }
             backup::spawn(app.handle().clone())?;
             watch::spawn(app.handle().clone())?;
+            update::spawn(app.handle().clone());
             Ok(())
         })
         .run(tauri::generate_context!())
