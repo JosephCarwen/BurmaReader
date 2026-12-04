@@ -1,7 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { actions } from '../actions';
-  import { api, READ_STATUSES, type BulkChanges, type ReadStatus } from '../api';
+  import {
+    api,
+    CONVERT_TARGETS,
+    READ_STATUSES,
+    type BulkChanges,
+    type ConvertTarget,
+    type ReadStatus,
+  } from '../api';
   import { errorText } from '../errors';
   import { t } from '../i18n';
   import { filters } from '../state/filters.svelte';
@@ -9,7 +16,7 @@
   import { ui, type BookMenuRequest } from '../state/ui.svelte';
   import ContextMenu, { type MenuEntry } from './ContextMenu.svelte';
 
-  /** Меню книги: чтение, редактор, статус чтения и полки выделенных книг. */
+  /** Меню книги: чтение, редактор, отправка, преобразование, статус чтения и полки выделенных книг. */
   let { request }: { request: BookMenuRequest } = $props();
 
   // svelte-ignore state_referenced_locally (меню — для выделения на момент открытия)
@@ -18,6 +25,8 @@
   /** Сколько выделенных книг с каждым статусом и на каждой полке (null — ещё не пришло из ядра). */
   let statuses = $state<Partial<Record<ReadStatus, number>> | null>(null);
   let shelves = $state<Record<string, number>>({});
+  /** Сколько книг можно преобразовать в каждый формат (null — ещё не пришло). */
+  let convertible = $state<Partial<Record<ConvertTarget, number>> | null>(null);
 
   onMount(() => {
     api
@@ -25,6 +34,7 @@
       .then((marks) => {
         statuses = Object.fromEntries(marks.statuses);
         shelves = Object.fromEntries(marks.shelves);
+        convertible = Object.fromEntries(marks.convert);
       })
       .catch((err: unknown) => console.error('book_marks', err));
   });
@@ -48,6 +58,11 @@
     else api.updateBooks(ids, { status }).catch(fail);
   }
 
+  /** Преобразование — фоновым заданием, итог — сообщением. */
+  function convert(format: ConvertTarget) {
+    api.convertBooks(ids, format).catch(fail);
+  }
+
   function toggleShelf(name: string) {
     const on = (shelves[name] ?? 0) === n;
     shelves = { ...shelves, [name]: on ? 0 : n };
@@ -60,6 +75,14 @@
       { kind: 'action', label: t.bookMenu.read, action: () => actions.readBook(request.id) },
       { kind: 'action', label: t.bookMenu.edit, action: () => void actions.edit() },
       { kind: 'action', label: t.bookMenu.send, action: () => void actions.sendToDevice() },
+      ...CONVERT_TARGETS.map(
+        (format): MenuEntry => ({
+          kind: 'action',
+          label: t.bookMenu.convertTo(format),
+          disabled: convertible !== null && !convertible[format],
+          action: () => convert(format),
+        }),
+      ),
       { kind: 'separator' },
       { kind: 'title', label: t.bookMenu.status },
     ];

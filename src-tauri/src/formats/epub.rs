@@ -67,7 +67,7 @@ pub(crate) fn read_entry<R: Read + Seek>(
     Ok(Some(buf))
 }
 
-pub(super) fn rootfile(container: &[u8]) -> Result<String> {
+pub(crate) fn rootfile(container: &[u8]) -> Result<String> {
     let xml = super::xml::decode(container);
     let mut reader = Reader::from_str(&xml);
     reader.config_mut().check_end_names = false;
@@ -433,12 +433,12 @@ fn cover_from_page<R: Read + Seek>(
 }
 
 /// Папка файла внутри архива с завершающим «/» (или пустая строка).
-pub(super) fn parent(path: &str) -> &str {
+pub(crate) fn parent(path: &str) -> &str {
     path.rfind('/').map_or("", |i| &path[..=i])
 }
 
 /// Относительная ссылка из OPF/HTML → путь в архиве.
-pub(super) fn resolve(base: &str, href: &str) -> String {
+pub(crate) fn resolve(base: &str, href: &str) -> String {
     let href = href.split('#').next().unwrap_or("");
     let decoded = percent_decode(href);
     let joined = match decoded.strip_prefix('/') {
@@ -458,7 +458,7 @@ pub(super) fn resolve(base: &str, href: &str) -> String {
     parts.join("/")
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     if !s.contains('%') {
         return s.to_string();
     }

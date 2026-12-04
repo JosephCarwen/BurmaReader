@@ -108,7 +108,7 @@ pub fn run(
         crossbeam_channel::bounded::<std::result::Result<Prepared, ImportError>>(64);
     std::thread::scope(|scope| {
         scope.spawn(move || {
-            let pool = match worker_pool() {
+            let pool = match worker_pool("import") {
                 Ok(pool) => pool,
                 Err(_) => return,
             };
@@ -297,13 +297,16 @@ fn collect_files(
     files
 }
 
-/// Пул для разбора: все ядра, кроме одного, с пониженным приоритетом потоков.
-fn worker_pool() -> std::result::Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
+/// Пул для разбора и преобразования книг: все ядра, кроме одного, с пониженным приоритетом
+/// потоков; потоки называются `<name>-<номер>`.
+pub(crate) fn worker_pool(
+    name: &'static str,
+) -> std::result::Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
     let threads =
         std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(1).max(1));
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
-        .thread_name(|i| format!("import-{i}"))
+        .thread_name(move |i| format!("{name}-{i}"))
         .start_handler(|_| lower_thread_priority())
         .build()
 }

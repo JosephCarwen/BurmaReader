@@ -2,6 +2,7 @@
 import {
   api,
   events,
+  type ConvertResult,
   type EditResult,
   type ExportResult,
   type JobInfo,
@@ -60,6 +61,11 @@ export function summary(job: JobInfo): string {
     }
     case 'exportCsv':
       return t.exportBooks.csvDone(job.result as number);
+    case 'convert': {
+      const result = job.result as ConvertResult;
+      const error = result.error ? t.convert.error(result.error.title, errorText(result.error)) : null;
+      return t.convert.done(result, error);
+    }
     case 'sendToDevice': {
       const result = job.result as SendResult;
       return t.devices.done(result, fmt.size(result.bytes));

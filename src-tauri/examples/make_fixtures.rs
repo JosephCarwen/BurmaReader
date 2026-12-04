@@ -50,6 +50,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     write_mobi_fixtures(&dir)?;
     write_cbz(&dir.join("comic.cbz"))?;
     write_dictionaries(&dir.join("dict"))?;
+    fs::write(dir.join("convert.fb2"), convert_fb2())?;
+    write_epub(&dir.join("convert.epub"), &convert_epub_files())?;
     println!("fixtures written to {}", dir.display());
     Ok(())
 }
@@ -170,6 +172,197 @@ fn epub_guide_cover_files() -> Vec<(String, Vec<u8>)> {
         ("content.opf".into(), opf.as_bytes().to_vec()),
         ("titlepage.xhtml".into(), page.as_bytes().to_vec()),
         ("pic.png".into(), image(ImageFormat::Png, 40, 60)),
+    ]
+}
+
+/// Книга FB2 для проверки конвертации: заголовок книги и эпиграф, вложенные разделы, стихи,
+/// цитата, таблица, картинка, ссылки и сноски.
+fn convert_fb2() -> String {
+    let b64 = |data: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(data);
+    let cover = b64(image(ImageFormat::Jpeg, 60, 90));
+    let pic = b64(image(ImageFormat::Png, 20, 10));
+    format!(
+        r##"<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+ <description>
+  <title-info>
+   <genre>sf</genre>
+   <author><first-name>Иван</first-name><last-name>Тестовый</last-name></author>
+   <book-title>Книга для конвертации</book-title>
+   <annotation><p>Разделы, сноски, стихи и картинки.</p></annotation>
+   <coverpage><image l:href="#cover.jpg"/></coverpage>
+   <lang>ru</lang>
+   <sequence name="Проверки" number="2"/>
+  </title-info>
+  <document-info><author><nickname>make_fixtures</nickname></author><date>2026</date><id>convert-fixture</id><version>1.0</version></document-info>
+ </description>
+ <body>
+  <title>
+   <p>Иван Тестовый</p>
+   <p>Книга для конвертации</p>
+  </title>
+  <epigraph><p>Эпиграф книги.</p><text-author>Неизвестный</text-author></epigraph>
+  <section id="part1">
+   <title><p>Часть первая</p></title>
+   <section id="ch1">
+    <title>
+     <p>Глава 1</p>
+     <p>Начало</p>
+    </title>
+    <epigraph><p>Эпиграф главы.</p></epigraph>
+    <p>Первый абзац с <emphasis>курсивом</emphasis>, <strong>жирным</strong> и сноской<a l:href="#n1" type="note">[1]</a>.</p>
+    <p>Ссылка на <a l:href="#ch2">вторую главу</a> и <a l:href="https://example.com/">сайт</a>.</p>
+    <empty-line/>
+    <poem>
+     <title><p>Стихи</p></title>
+     <stanza><v>Строка один,</v><v>строка два.</v></stanza>
+     <stanza><v>Вторая строфа.</v></stanza>
+     <text-author>Поэт</text-author>
+    </poem>
+    <cite><p>Цитата.</p><text-author>Автор цитаты</text-author></cite>
+    <image l:href="#pic.png"/>
+    <subtitle>* * *</subtitle>
+    <table><tr><th>Ключ</th><th>Значение</th></tr><tr><td>а</td><td align="right">1</td></tr></table>
+   </section>
+   <section id="ch2">
+    <title><p>Глава 2</p></title>
+    <p>Текст второй главы<a l:href="#n2" type="note">[2]</a>.</p>
+   </section>
+  </section>
+  <section id="part2">
+   <title><p>Часть вторая</p></title>
+   <p>Текст второй части.</p>
+  </section>
+ </body>
+ <body name="notes">
+  <title><p>Примечания</p></title>
+  <section id="n1"><title><p>1</p></title><p>Первая сноска.</p></section>
+  <section id="n2"><title><p>2</p></title><p>Вторая сноска.</p><p>Её второй абзац.</p></section>
+ </body>
+ <binary id="cover.jpg" content-type="image/jpeg">{cover}</binary>
+ <binary id="pic.png" content-type="image/png">{pic}</binary>
+</FictionBook>
+"##
+    )
+}
+
+/// Книга EPUB 3 для проверки конвертации: страница обложки, стили, оглавление nav с вложенным
+/// пунктом, сноска в отдельном файле вне порядка чтения, таблица, список, ссылки между файлами.
+fn convert_epub_files() -> Vec<(String, Vec<u8>)> {
+    let opf = r##"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="bookid">urn:uuid:0b6e8a3c-1d2e-4f50-9a7b-c8d9e0f1a2b3</dc:identifier>
+    <dc:title>Книга EPUB для конвертации</dc:title>
+    <dc:creator id="a1">Мария Проверкина</dc:creator>
+    <meta refines="#a1" property="file-as">Проверкина, Мария</meta>
+    <dc:language>ru</dc:language>
+    <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
+    <meta name="cover" content="cover-image"/>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="css" href="css/style.css" media-type="text/css"/>
+    <item id="cover-image" href="images/cover.jpg" media-type="image/jpeg" properties="cover-image"/>
+    <item id="cover" href="text/cover.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch2" href="text/ch2.xhtml" media-type="application/xhtml+xml"/>
+    <item id="notes" href="text/notes.xhtml" media-type="application/xhtml+xml"/>
+    <item id="pic" href="images/pic.png" media-type="image/png"/>
+  </manifest>
+  <spine>
+    <itemref idref="cover"/>
+    <itemref idref="ch1"/>
+    <itemref idref="ch2"/>
+    <itemref idref="notes" linear="no"/>
+  </spine>
+</package>"##;
+    let page = |title: &str, body: &str| {
+        format!(
+            r##"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="ru" xml:lang="ru">
+<head><title>{title}</title><link rel="stylesheet" type="text/css" href="../css/style.css"/></head>
+<body>
+{body}
+</body>
+</html>"##
+        )
+        .into_bytes()
+    };
+    let nav = r##"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head><title>Оглавление</title></head>
+<body><nav epub:type="toc" id="toc"><h1>Оглавление</h1><ol>
+<li><a href="text/ch1.xhtml">Глава 1</a><ol><li><a href="text/ch1.xhtml#s1">Раздел 1.1</a></li></ol></li>
+<li><a href="text/ch2.xhtml">Глава 2</a></li>
+</ol></nav></body>
+</html>"##;
+    vec![
+        (
+            "META-INF/container.xml".into(),
+            CONTAINER.replace("{OPF}", "OEBPS/content.opf").into_bytes(),
+        ),
+        ("OEBPS/content.opf".into(), opf.as_bytes().to_vec()),
+        ("OEBPS/nav.xhtml".into(), nav.as_bytes().to_vec()),
+        (
+            "OEBPS/css/style.css".into(),
+            b".it { font-style: italic }
+span.b { font-weight: bold }
+.chapter-title { text-align: center }
+"
+            .to_vec(),
+        ),
+        (
+            "OEBPS/text/cover.xhtml".into(),
+            page(
+                "Обложка",
+                r#"<div style="text-align: center"><img src="../images/cover.jpg" alt="Обложка"/></div>"#,
+            ),
+        ),
+        (
+            "OEBPS/text/ch1.xhtml".into(),
+            page(
+                "Глава 1",
+                r##"<h1 class="chapter-title">Глава 1</h1>
+<p>Текст <span class="it">курсивом</span>, <span class="b">жирным</span> и сноска<a epub:type="noteref" href="notes.xhtml#fn1" id="ref1"><sup>1</sup></a>.</p>
+<p>Строка один<br/>строка два</p>
+<p><img src="../images/pic.png" alt="Рисунок"/></p>
+<blockquote><p>Цитата.</p></blockquote>
+<h2 id="s1">Раздел 1.1</h2>
+<p>Текст раздела &amp; продолжение&#160;— с неразрывным пробелом.</p>
+<ul><li>Первый пункт</li><li>Второй пункт</li></ul>"##,
+            ),
+        ),
+        (
+            "OEBPS/text/ch2.xhtml".into(),
+            page(
+                "Глава 2",
+                r##"<section epub:type="chapter" id="chapter2">
+<h1>Глава 2</h1>
+<p>Ссылка на <a href="ch1.xhtml#s1">раздел 1.1</a> и <a href="https://example.com/">сайт</a>.</p>
+<table><tr><th>Ключ</th><th>Значение</th></tr><tr><td>а</td><td>1</td></tr></table>
+<pre>код  с  пробелами</pre>
+</section>"##,
+            ),
+        ),
+        (
+            "OEBPS/text/notes.xhtml".into(),
+            page(
+                "Примечания",
+                r##"<h1>Примечания</h1>
+<aside epub:type="footnote" id="fn1"><p><a href="ch1.xhtml#ref1">1</a> Текст сноски.</p></aside>"##,
+            ),
+        ),
+        (
+            "OEBPS/images/cover.jpg".into(),
+            image(ImageFormat::Jpeg, 60, 90),
+        ),
+        (
+            "OEBPS/images/pic.png".into(),
+            image(ImageFormat::Png, 20, 10),
+        ),
     ]
 }
 

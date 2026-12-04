@@ -27,7 +27,7 @@ const SPLIT_TEXT: usize = 100_000;
 const MIN_RUN_TEXT: usize = 40_000;
 
 /// Стили разделов — из fb2.js (foliate-js, MIT), с поправкой на разметку ниже.
-const STYLE: &str = r#"@namespace epub "http://www.idpf.org/2007/ops";
+pub(crate) const STYLE: &str = r#"@namespace epub "http://www.idpf.org/2007/ops";
 body > img, section > img { display: block; margin: auto; }
 .title h1 { text-align: center; }
 body > section > .title, body.notesBodyType > .title { margin: 3em 0; }

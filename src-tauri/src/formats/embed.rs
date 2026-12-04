@@ -549,6 +549,21 @@ fn rewrite_opf(text: &str, meta: &Metadata, base: &str, cover: &OpfCover<'_>) ->
     Ok(apply(text, edits))
 }
 
+/// OPF новой книги (конвертация) с метаданными библиотеки; `base` — папка OPF в архиве.
+/// Обложку заготовка объявляет сама.
+pub(crate) fn opf_metadata(text: &str, meta: &Metadata, base: &str) -> Result<String> {
+    rewrite_opf(text, meta, base, &OpfCover::default())
+}
+
+/// FB2 новой книги (конвертация) с метаданными и обложкой библиотеки.
+pub(crate) fn fb2_metadata(
+    text: &str,
+    meta: &Metadata,
+    cover: Option<&CoverImage>,
+) -> Result<String> {
+    rewrite_fb2(text, meta, cover, true)
+}
+
 /// Описание библиотеки (абзацы через пустую строку) → HTML для dc:description, как у Calibre.
 fn html_paragraphs(text: &str) -> String {
     text.split('\n')

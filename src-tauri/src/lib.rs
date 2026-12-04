@@ -6,6 +6,7 @@ pub mod book_files;
 mod commands;
 mod config;
 mod context_menu;
+pub mod convert;
 pub mod covers;
 pub mod device;
 pub mod dict;
@@ -83,6 +84,7 @@ pub fn run() {
             commands::delete_books,
             commands::update_book,
             commands::update_books,
+            commands::convert_books,
             commands::jobs,
             commands::cancel_job,
             commands::set_cover,

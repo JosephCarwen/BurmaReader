@@ -123,7 +123,7 @@ pub fn decode_entities(s: &str) -> std::borrow::Cow<'_, str> {
     out.into()
 }
 
-fn decode_entity(name: &str) -> Option<char> {
+pub(crate) fn decode_entity(name: &str) -> Option<char> {
     if let Some(num) = name.strip_prefix('#') {
         let code = match num.strip_prefix(['x', 'X']) {
             Some(hex) => u32::from_str_radix(hex, 16).ok()?,

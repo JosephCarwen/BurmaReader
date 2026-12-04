@@ -25,6 +25,11 @@ pub fn parse_file(path: &Path) -> Result<ParsedBook> {
 }
 
 pub fn parse_zip(path: &Path) -> Result<ParsedBook> {
+    parse_bytes(&read_zip(path)?)
+}
+
+/// Байты книги из FB2.ZIP (первый файл .fb2 в архиве).
+pub(crate) fn read_zip(path: &Path) -> Result<Vec<u8>> {
     let mut zip = ZipArchive::new(BufReader::new(File::open(path)?))?;
     let index = (0..zip.len())
         .find(|&i| {
@@ -36,7 +41,7 @@ pub fn parse_zip(path: &Path) -> Result<ParsedBook> {
     let entry = zip.by_index(index)?;
     let mut bytes = Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
     entry.take(MAX_FB2_BYTES).read_to_end(&mut bytes)?;
-    parse_bytes(&bytes)
+    Ok(bytes)
 }
 
 #[derive(Default)]

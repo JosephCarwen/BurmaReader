@@ -8,9 +8,11 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::error::{Error, Result};
+use crate::formats::Format;
 use crate::jobs::{Job, JobInfo};
 use crate::library::catalog::{self, CatalogItem, Category};
 use crate::library::check::{self, BookIssue, Fix};
+use crate::library::convert;
 use crate::library::custom::{self, ColumnDef, CustomColumn};
 use crate::library::derived;
 use crate::library::edit::{self, BookChanges, BulkChanges, EditResult};
@@ -348,6 +350,31 @@ pub fn update_books(
             &ids,
             changes,
             now(),
+            &mut |done, total| {
+                job.library_changed();
+                job.progress(done, total)
+            },
+        )
+    })
+}
+
+/// Преобразование книг в формат `format` (код: EPUB, FB2) — фоновым заданием (итог —
+/// ConvertResult).
+#[tauri::command]
+pub fn convert_books(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<i64>,
+    format: String,
+) -> Result<u64> {
+    let to = Format::from_code(&format).ok_or(Error::UnsupportedFormat)?;
+    submit_job(&app, &state, "convert", move |lib, job| {
+        convert::convert_books(
+            lib,
+            &ids,
+            to,
+            now(),
+            &|| job.cancelled(),
             &mut |done, total| {
                 job.library_changed();
                 job.progress(done, total)

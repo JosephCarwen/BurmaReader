@@ -163,6 +163,7 @@ export const ru = {
     read: 'Читать',
     edit: 'Изменить метаданные…',
     send: 'Отправить на устройство',
+    convertTo: (format: string) => `Преобразовать в ${format}`,
     status: 'Статус чтения',
     shelves: 'Полки',
     noShelves: 'Полок пока нет',
@@ -280,6 +281,29 @@ export const ru = {
     dropFormats: 'EPUB, FB2, FB2.ZIP, PDF, MOBI, AZW3, PRC и CBZ — файлы и папки',
   },
 
+  /** Преобразование книг в другой формат. */
+  convert: {
+    done(
+      r: { format: string; converted: number; existing: number; unsupported: number; failed: number },
+      error: string | null,
+    ): string {
+      const extra: string[] = [];
+      if (r.existing > 0) extra.push(`уже были в ${r.format}: ${num(r.existing)}`);
+      if (r.unsupported > 0) extra.push(`не из чего преобразовать: ${num(r.unsupported)}`);
+      if (r.failed > 0) extra.push(`не удалось: ${num(r.failed)}`);
+      if (r.converted === 0 && r.failed === 0 && extra.length === 1 && r.existing > 0) {
+        return `Эти книги уже есть в ${r.format}`;
+      }
+      const head =
+        r.converted > 0
+          ? `Преобразовано в ${r.format}: ${num(r.converted)} ${books(r.converted)}`
+          : `Книги не преобразованы в ${r.format}`;
+      const text = extra.length > 0 ? `${head} (${extra.join(', ')})` : head;
+      return error ? `${text}. ${error}` : text;
+    },
+    error: (title: string, reason: string) => `«${title}»: ${reason}`,
+  },
+
   jobs: {
     titles: {
       bulkEdit: 'Изменение книг',
@@ -291,6 +315,7 @@ export const ru = {
       exportCsv: 'Таблица CSV',
       catalogRemove: 'Удаление из книг',
       sendToDevice: 'Отправка на устройство',
+      convert: 'Преобразование',
       other: 'Задание',
     } as Record<string, string>,
     progress: (title: string, done: number, total: number) =>

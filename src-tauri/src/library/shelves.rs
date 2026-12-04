@@ -124,6 +124,8 @@ pub fn set_status(conn: &Connection, book_id: i64, status: ReadStatus, at: i64) 
 pub struct Marks {
     pub statuses: Vec<(ReadStatus, i64)>,
     pub shelves: Vec<(String, i64)>,
+    /// Сколько книг можно преобразовать в каждый формат (library::convert).
+    pub convert: Vec<(&'static str, i64)>,
 }
 
 pub fn marks(conn: &Connection, ids: &[i64]) -> Result<Marks> {
@@ -145,7 +147,12 @@ pub fn marks(conn: &Connection, ids: &[i64]) -> Result<Marks> {
         ))?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(Marks { statuses, shelves })
+    let convert = super::convert::convertible(conn, &list)?;
+    Ok(Marks {
+        statuses,
+        shelves,
+        convert,
+    })
 }
 
 /// Полки книги по алфавиту.

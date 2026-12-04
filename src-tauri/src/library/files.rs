@@ -43,7 +43,62 @@ pub fn add_format(
     let format = Format::detect(source).ok_or(Error::UnsupportedFormat)?;
     // Разбор проверяет, что это книга, и даёт обложку.
     let parsed = formats::parse(source, format)?;
-    let size = fs::metadata(source)?.len();
+    let file = NewFile {
+        format,
+        size: fs::metadata(source)?.len(),
+        source_key: super::moon::source_key(source),
+        cover: parsed.cover,
+    };
+    store(conn, lib, id, file, now, cover_version, |temp| {
+        fs::copy(source, temp).map(drop)
+    })
+}
+
+/// Добавляет книге файл формата `format` с содержимым `data` (преобразование). Обложку не трогает.
+pub fn add_format_bytes(
+    conn: &mut Connection,
+    lib: &Library,
+    id: i64,
+    format: Format,
+    data: &[u8],
+    now: i64,
+) -> Result<FormatInfo> {
+    let file = NewFile {
+        format,
+        size: data.len() as u64,
+        source_key: None,
+        cover: None,
+    };
+    store(conn, lib, id, file, now, 0, |temp| fs::write(temp, data))
+}
+
+/// Новый файл книги.
+struct NewFile {
+    format: Format,
+    size: u64,
+    /// Ключ имени исходного файла (по нему узнаёт книгу MoonReader); None — имя файла в библиотеке.
+    source_key: Option<String>,
+    /// Обложка из файла: книга без обложки её получает.
+    cover: Option<Vec<u8>>,
+}
+
+/// Кладёт файл в папку книги (`write` пишет его во временный файл) и записывает формат в базу;
+/// формат такой же есть — заменяет.
+fn store(
+    conn: &mut Connection,
+    lib: &Library,
+    id: i64,
+    file: NewFile,
+    now: i64,
+    cover_version: i64,
+    write: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<FormatInfo> {
+    let NewFile {
+        format,
+        size,
+        source_key,
+        cover,
+    } = file;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (title, path): (String, String) = tx
         .query_row("SELECT title, path FROM books WHERE id = ?1", [id], |r| {
@@ -64,7 +119,10 @@ pub fn add_format(
     // Копия — под временным именем: прежний файл убирается, только когда она готова.
     let name = paths::book_file_name(&title, &author, format.extension());
     let temp = dir.join(format!("{name}.part"));
-    fs::copy(source, &temp)?;
+    if let Err(e) = write(&temp) {
+        let _ = fs::remove_file(&temp);
+        return Err(e.into());
+    }
     if let Some(old) = &old {
         let _ = fs::remove_file(dir.join(old));
     }
@@ -82,11 +140,11 @@ pub fn add_format(
             format.code(),
             file_name,
             i64::try_from(size).unwrap_or(i64::MAX),
-            super::moon::source_key(source)
+            source_key.or_else(|| super::moon::source_key(Path::new(&file_name)))
         ],
     )?;
     if queries::cover_file(&tx, id)?.is_none()
-        && let Some(cover) = parsed.cover
+        && let Some(cover) = cover
     {
         edit::set_cover(&tx, lib, id, cover, cover_version)?;
     }

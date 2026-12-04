@@ -19,6 +19,7 @@ use crate::error::{Error, Result};
 use crate::formats::Format;
 use crate::formats::embed::{self, CoverImage, Metadata};
 use crate::library::Library;
+use crate::library::convert::{self, FileMeta};
 use crate::library::edit::Tick;
 
 /// Файлы в папке на устройстве: имя в нижнем регистре → размер.
@@ -127,48 +128,7 @@ fn embed_for(
     format: Format,
     file: &fs::Metadata,
 ) -> Result<Embed> {
-    let (mut meta, path, cover): (Metadata, String, Option<String>) = conn
-        .prepare_cached(
-            "SELECT b.title, s.name, b.series_index, b.rating, b.description, b.publisher,
-                    b.language, b.published, b.isbn, b.path, c.file_name
-             FROM books b
-             LEFT JOIN series s ON s.id = b.series_id
-             LEFT JOIN covers c ON c.book_id = b.id
-             WHERE b.id = ?1",
-        )?
-        .query_row([id], |r| {
-            Ok((
-                Metadata {
-                    title: r.get(0)?,
-                    series: r.get(1)?,
-                    series_index: r.get(2)?,
-                    rating: r.get(3)?,
-                    description: r.get(4)?,
-                    publisher: r.get(5)?,
-                    language: r.get(6)?,
-                    published: r.get(7)?,
-                    isbn: r.get(8)?,
-                    ..Metadata::default()
-                },
-                r.get(9)?,
-                r.get(10)?,
-            ))
-        })?;
-    meta.authors = conn
-        .prepare_cached(
-            "SELECT a.name, a.sort FROM book_authors ba JOIN authors a ON a.id = ba.author_id
-             WHERE ba.book_id = ?1 ORDER BY ba.position",
-        )?
-        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    meta.tags = conn
-        .prepare_cached(
-            "SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id
-             WHERE bt.book_id = ?1 ORDER BY t.sort",
-        )?
-        .query_map([id], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let cover = cover.map(|name| lib.book_dir(&path).join(name));
+    let FileMeta { meta, cover, .. } = convert::file_meta(conn, lib, id)?;
     let cover_file = cover.as_ref().and_then(|c| fs::metadata(c).ok());
     let stamp = stamp(format, &meta, file, cover_file.as_ref());
     Ok(Embed {

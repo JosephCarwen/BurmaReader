@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+ <description>
+  <title-info>
+   <genre>sf</genre>
+   <author><first-name>Иван</first-name><last-name>Тестовый</last-name></author>
+   <book-title>Книга для конвертации</book-title>
+   <annotation><p>Разделы, сноски, стихи и картинки.</p></annotation>
+   <coverpage><image l:href="#cover.jpg"/></coverpage>
+   <lang>ru</lang>
+   <sequence name="Проверки" number="2"/>
+  </title-info>
+  <document-info><author><nickname>make_fixtures</nickname></author><date>2026</date><id>convert-fixture</id><version>1.0</version></document-info>
+ </description>
+ <body>
+  <title>
+   <p>Иван Тестовый</p>
+   <p>Книга для конвертации</p>
+  </title>
+  <epigraph><p>Эпиграф книги.</p><text-author>Неизвестный</text-author></epigraph>
+  <section id="part1">
+   <title><p>Часть первая</p></title>
+   <section id="ch1">
+    <title>
+     <p>Глава 1</p>
+     <p>Начало</p>
+    </title>
+    <epigraph><p>Эпиграф главы.</p></epigraph>
+    <p>Первый абзац с <emphasis>курсивом</emphasis>, <strong>жирным</strong> и сноской<a l:href="#n1" type="note">[1]</a>.</p>
+    <p>Ссылка на <a l:href="#ch2">вторую главу</a> и <a l:href="https://example.com/">сайт</a>.</p>
+    <empty-line/>
+    <poem>
+     <title><p>Стихи</p></title>
+     <stanza><v>Строка один,</v><v>строка два.</v></stanza>
+     <stanza><v>Вторая строфа.</v></stanza>
+     <text-author>Поэт</text-author>
+    </poem>
+    <cite><p>Цитата.</p><text-author>Автор цитаты</text-author></cite>
+    <image l:href="#pic.png"/>
+    <subtitle>* * *</subtitle>
+    <table><tr><th>Ключ</th><th>Значение</th></tr><tr><td>а</td><td align="right">1</td></tr></table>
+   </section>
+   <section id="ch2">
+    <title><p>Глава 2</p></title>
+    <p>Текст второй главы<a l:href="#n2" type="note">[2]</a>.</p>
+   </section>
+  </section>
+  <section id="part2">
+   <title><p>Часть вторая</p></title>
+   <p>Текст второй части.</p>
+  </section>
+ </body>
+ <body name="notes">
+  <title><p>Примечания</p></title>
+  <section id="n1"><title><p>1</p></title><p>Первая сноска.</p></section>
+  <section id="n2"><title><p>2</p></title><p>Вторая сноска.</p><p>Её второй абзац.</p></section>
+ </body>
+ <binary id="cover.jpg" content-type="image/jpeg">/9j/4AAQSkZJRgABAgAAAQABAAD/wAARCABaADwDAREAAhEBAxEB/9sAQwAIBgYHBgUIBwcHCQkICgwUDQwLCwwZEhMPFB0aHx4dGhwcICQuJyAiLCMcHCg3KSwwMTQ0NB8nOT04MjwuMzQy/9sAQwEJCQkMCwwYDQ0YMiEcITIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIy/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDxeOOvumzGnItRx1k2d1ORZjjrNs7qci1HHWTZ3U5FqOOsmzupyLMcdZNnfTkWo46ybO6nIsLHxWbZ2RlocPHHXuNn4xTkWY46zbO6nItRx1k2d1ORZjjrJs7qci1HHWTZ3U5FmOOsmzvpyLUcdZtndTkWBHxWbZ2RlocPHHXuNn4xTkWo46ybO6nIsxx1k2d1ORajjrJs7qcizHHWTZ3U5FqOOs2zvpyLMcdZNndTkWBHxWdzsjLQ4eOOvcbPxinItRx1k2d1ORajjrJs7qcizHHWbZ3U5FqOOsmzvpyLMcdZNndTkWo46ybO6nIsLHxWbZ2RlocPHHXuNn4xTkWY46ybO6nItRx1m2d1ORajjrJs7qcizHHWTZ305FqOOsmzupyLMcdZNndTkWBHxWbZ2RlocPHHXuNn4xTkWo46zbO6nIsxx1k2d1ORajjrJs7qcizHHWTZ305FqOOsmzupyLUcdZtndTkWBHxWdzsjLQ4eOOvcbPxinIsxx1k2d1ORajjrJs7qcizHHWTZ3U5FqOOs2zvpyLMcdZNndTkWo46ybO6nIsCPis2zsjLQ4eOOvcbPxinItRx1k2d1ORZjjrJs7qci1HHWbZ305FmOOsmzupyLUcdZNndTkWY46ybO6nIsCPis2zsjLQ4eOOvcbPxinItRx1m2d1ORajjrJs7qcizHHWTZ305FqOOsmzupyLMcdZNndTkWo46zbO6nIsLHxWVzsjLQ4eOOvdbPxinIsxx1k2d1ORajjrJs7qcizHHWTZ3U5FqOOsmzvpyLUcdZtndTkWY46ybO6nIsCPis2zsjLQ4eOOvcbPxinItRx1k2d1ORZjjrJs7qci1HHWTZ305FmOOs2zupyLUcdZNndTkWo46ybO6nIsCPis2zsjLQ4OPtXvM/GqZajrJndTLUdZM7qZZjrJnfTLUdZs7qZZjrJndTLUdZM7qZYHSs2dkdj//Z</binary>
+ <binary id="pic.png" content-type="image/png">iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAf0lEQVR4Ae3AA6AkWZbG8f937o3IzKdyS2Oubdu2bdu2bdu2bWmMnpZKr54yMyLu+Xa3anqmhztr1a/Cl1eoUKFChQoVKlSoUKFChQoVKlSoUKES/FsAUAn+LQCoBP8WAFSCfwsAKsG/BQCV4N8CgErwbwFAJfi3AKAS/FsA8I9EEgET4/p0zgAAAABJRU5ErkJggg==</binary>
+</FictionBook>

@@ -196,6 +196,25 @@ export const READ_STATUSES: readonly ReadStatus[] = ['none', 'want', 'reading', 
 export interface BookMarks {
   statuses: [ReadStatus, number][];
   shelves: [string, number][];
+  /** Сколько книг можно преобразовать в каждый формат (CONVERT_TARGETS). */
+  convert: [ConvertTarget, number][];
+}
+
+/** Форматы, в которые преобразуются книги (src-tauri/src/convert). */
+export const CONVERT_TARGETS = ['EPUB', 'FB2'] as const;
+export type ConvertTarget = (typeof CONVERT_TARGETS)[number];
+
+/** Итог преобразования книг (library/convert.rs). */
+export interface ConvertResult {
+  format: ConvertTarget;
+  converted: number;
+  /** Формат у книги уже был. */
+  existing: number;
+  /** Не из чего преобразовать. */
+  unsupported: number;
+  failed: number;
+  /** Первая ошибка: книга и причина. */
+  error: { title: string; code: string; detail: string } | null;
 }
 
 export type ColumnKind = 'text' | 'tags' | 'enum' | 'comments' | 'int' | 'float' | 'rating' | 'date' | 'bool';
@@ -643,6 +662,8 @@ export const api = {
   replaceInBooks: (ids: number[], spec: ReplaceSpec) => invoke<number>('replace_in_books', { ids, spec }),
   /** Добавляет файл книге (такой формат уже есть — заменяет). */
   addFormat: (id: number, path: string) => invoke<FormatInfo>('add_format', { id, path }),
+  /** Преобразование книг в другой формат — фоновое задание (итог — ConvertResult). */
+  convertBooks: (ids: number[], format: ConvertTarget) => invoke<number>('convert_books', { ids, format }),
   /** Убирает формат; файл — в корзину. */
   removeFormat: (id: number, format: string) => invoke<void>('remove_format', { id, format }),
   /** Обложка из файлов книги; возвращает версию. */
