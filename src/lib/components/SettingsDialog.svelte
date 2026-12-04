@@ -15,7 +15,8 @@
     type WatchSettings,
   } from '../api';
   import { errorText } from '../errors';
-  import { fmt, t } from '../i18n';
+  import { emit } from '@tauri-apps/api/event';
+  import { fmt, setUiLanguage, t, UI_LANGUAGES, uiLanguage, type UiLanguage } from '../i18n';
   import { importer } from '../state/importer.svelte';
   import { jobs } from '../state/jobs.svelte';
   import { library } from '../state/library.svelte';
@@ -26,6 +27,14 @@
   import { ui } from '../state/ui.svelte';
 
   let dialog: HTMLDialogElement;
+
+  /** Новый язык: строки берутся при запуске окна — окна перезагружаются (читалка — на той же позиции). */
+  async function changeLanguage(code: UiLanguage) {
+    if (code === uiLanguage) return;
+    setUiLanguage(code);
+    await emit('ui-language', code).catch(() => {});
+    location.reload();
+  }
 
   const themes: { value: ThemeChoice; label: string }[] = [
     { value: 'light', label: t.settings.themeLight },
@@ -253,6 +262,25 @@
           </label>
         {/each}
       </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>{t.settings.language}</legend>
+      <div class="radios">
+        {#each UI_LANGUAGES as option (option.code)}
+          <label>
+            <input
+              type="radio"
+              name="ui-language"
+              value={option.code}
+              checked={uiLanguage === option.code}
+              onchange={() => void changeLanguage(option.code)}
+            />
+            {option.name}
+          </label>
+        {/each}
+      </div>
+      <p class="muted note">{t.settings.languageHint}</p>
     </fieldset>
 
     <fieldset>

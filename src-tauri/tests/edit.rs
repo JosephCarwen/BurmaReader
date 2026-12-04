@@ -1187,7 +1187,10 @@ fn exports_files_and_csv() {
     assert_eq!(twice.len(), r.files, "{twice:?}");
 
     let csv = out.path().join("books.csv");
-    assert_eq!(export::export_csv(&conn, &ids, &csv, &mut tick).unwrap(), 7);
+    assert_eq!(
+        export::export_csv(&conn, &ids, &csv, &Default::default(), &mut tick).unwrap(),
+        7
+    );
     let text = std::fs::read_to_string(&csv).unwrap();
     assert!(text.starts_with('\u{feff}'));
     let lines: Vec<&str> = text.trim_end().split("\r\n").collect();

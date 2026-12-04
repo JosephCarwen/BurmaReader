@@ -825,9 +825,11 @@ pub fn export_csv(
     state: State<'_, AppState>,
     ids: Vec<i64>,
     path: PathBuf,
+    labels: Option<export::CsvLabels>,
 ) -> Result<u64> {
+    let labels = labels.unwrap_or_default();
     submit_job(&app, &state, "exportCsv", move |lib, job| {
-        export::export_csv(&lib.connect()?, &ids, &path, &mut |done, total| {
+        export::export_csv(&lib.connect()?, &ids, &path, &labels, &mut |done, total| {
             job.progress(done, total)
         })
     })

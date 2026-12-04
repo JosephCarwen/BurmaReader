@@ -156,31 +156,72 @@ fn cell(value: &str) -> String {
     }
 }
 
+/// Слова таблицы CSV на языке интерфейса (их передаёт фронтенд; по умолчанию — русские).
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CsvLabels {
+    /// Заголовки столбцов после id: название, авторы, серия, номер в серии, оценка, теги,
+    /// издатель, издана, язык, ISBN, форматы, добавлена, статус, полки.
+    pub headers: Vec<String>,
+    pub want: String,
+    pub reading: String,
+    pub read: String,
+    pub yes: String,
+    pub no: String,
+}
+
+impl Default for CsvLabels {
+    fn default() -> Self {
+        let headers = [
+            "Название",
+            "Авторы",
+            "Серия",
+            "Номер в серии",
+            "Оценка",
+            "Теги",
+            "Издатель",
+            "Издана",
+            "Язык",
+            "ISBN",
+            "Форматы",
+            "Добавлена",
+            "Статус",
+            "Полки",
+        ];
+        Self {
+            headers: headers.into_iter().map(str::to_string).collect(),
+            want: "Хочу".into(),
+            reading: "Читаю".into(),
+            read: "Прочитано".into(),
+            yes: "да".into(),
+            no: "нет".into(),
+        }
+    }
+}
+
+/// Число заголовков после id.
+const HEADERS: usize = 14;
+
 /// Таблица CSV: разделитель «;», UTF-8 с BOM — так её правильно открывает Excel в русской
 /// Windows. Возвращает число книг.
-pub fn export_csv(conn: &Connection, ids: &[i64], target: &Path, tick: Tick<'_>) -> Result<usize> {
+pub fn export_csv(
+    conn: &Connection,
+    ids: &[i64],
+    target: &Path,
+    labels: &CsvLabels,
+    tick: Tick<'_>,
+) -> Result<usize> {
     let columns = custom::list(conn)?;
     let mut out = String::from("\u{feff}");
-    let mut header = vec![
-        "id",
-        "Название",
-        "Авторы",
-        "Серия",
-        "Номер в серии",
-        "Оценка",
-        "Теги",
-        "Издатель",
-        "Издана",
-        "Язык",
-        "ISBN",
-        "Форматы",
-        "Добавлена",
-        "Статус",
-        "Полки",
-    ]
-    .into_iter()
-    .map(str::to_string)
-    .collect::<Vec<_>>();
+    let fallback;
+    let labels = if labels.headers.len() == HEADERS {
+        labels
+    } else {
+        fallback = CsvLabels::default();
+        &fallback
+    };
+    let mut header = vec!["id".to_string()];
+    header.extend(labels.headers.iter().cloned());
     header.extend(columns.iter().map(|c| c.name.clone()));
     out.push_str(&header.iter().map(|h| cell(h)).collect::<Vec<_>>().join(";"));
     out.push_str("\r\n");
@@ -215,7 +256,7 @@ pub fn export_csv(conn: &Connection, ids: &[i64], target: &Path, tick: Tick<'_>)
                 .collect::<Vec<_>>()
                 .join(", "),
             added(d.added_at),
-            status_label(d.status).to_string(),
+            status_label(d.status, labels).to_string(),
             d.shelves.join(", "),
         ];
         for column in &columns {
@@ -229,11 +270,10 @@ pub fn export_csv(conn: &Connection, ids: &[i64], target: &Path, tick: Tick<'_>)
                     .join(", "),
                 Some(serde_json::Value::Number(n)) if column.kind == custom::ColumnKind::Bool => {
                     if n.as_i64() == Some(0) {
-                        "нет"
+                        labels.no.clone()
                     } else {
-                        "да"
+                        labels.yes.clone()
                     }
-                    .to_string()
                 }
                 Some(v) => v.to_string(),
             };
@@ -254,13 +294,13 @@ pub fn export_csv(conn: &Connection, ids: &[i64], target: &Path, tick: Tick<'_>)
 }
 
 /// Статус чтения словами (как в интерфейсе).
-fn status_label(status: super::shelves::ReadStatus) -> &'static str {
+fn status_label(status: super::shelves::ReadStatus, labels: &CsvLabels) -> &str {
     use super::shelves::ReadStatus;
     match status {
         ReadStatus::None => "",
-        ReadStatus::Want => "Хочу",
-        ReadStatus::Reading => "Читаю",
-        ReadStatus::Read => "Прочитано",
+        ReadStatus::Want => &labels.want,
+        ReadStatus::Reading => &labels.reading,
+        ReadStatus::Read => &labels.read,
     }
 }
 

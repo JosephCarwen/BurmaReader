@@ -1,3 +1,4 @@
+import { listen } from '@tauri-apps/api/event';
 import { mount } from 'svelte';
 import '../app.css';
 import './reader.css';
@@ -17,4 +18,11 @@ if (!import.meta.env.DEV) {
 }
 
 // Окно создано скрытым: ядро покажет его, когда страница книги будет отрисована (reader.open).
-export default mount(Reader, { target: document.getElementById('reader')! });
+const app = mount(Reader, { target: document.getElementById('reader')! });
+export default app;
+
+// Сменили язык интерфейса в главном окне: позиция сохраняется, окно открывается заново.
+void listen('ui-language', async () => {
+  await reader.flush().catch(() => {});
+  location.reload();
+});

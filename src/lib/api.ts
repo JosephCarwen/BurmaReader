@@ -3,6 +3,16 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { BuiltinColumnKey } from './columns';
 
+/** Слова таблицы CSV на языке интерфейса (export_csv). */
+export interface CsvLabels {
+  headers: string[];
+  want: string;
+  reading: string;
+  read: string;
+  yes: string;
+  no: string;
+}
+
 export interface ApiError {
   code: string;
   detail: string;
@@ -687,7 +697,7 @@ export const api = {
   /** Сохранение файлов книг на диск — фоновое задание (итог — ExportResult). */
   exportBooks: (ids: number[], options: ExportOptions) => invoke<number>('export_books', { ids, options }),
   /** Таблица CSV — фоновое задание (итог — число книг). */
-  exportCsv: (ids: number[], path: string) => invoke<number>('export_csv', { ids, path }),
+  exportCsv: (ids: number[], path: string, labels: CsvLabels) => invoke<number>('export_csv', { ids, path, labels }),
   /** Статистика чтения с from (секунды Unix; null — за всё время). */
   readingStats: (from: number | null) => invoke<ReadingStats>('reading_stats', { from }),
   /** Что перенесётся из резервной копии MoonReader (.mrpro). */

@@ -116,7 +116,7 @@ export const actions = {
     });
     if (!path) return;
     try {
-      await api.exportCsv(ids, path);
+      await api.exportCsv(ids, path, t.exportBooks.csvLabels);
     } catch (err) {
       ui.notify(errorText(err));
     }

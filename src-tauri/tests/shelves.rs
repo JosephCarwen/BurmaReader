@@ -421,7 +421,14 @@ fn opf_and_csv_include_status_and_shelves() {
 
     let out = tempfile::tempdir().unwrap();
     let target = out.path().join("books.csv");
-    export::export_csv(&conn, &[captain], &target, &mut |_, _| Ok(())).unwrap();
+    export::export_csv(
+        &conn,
+        &[captain],
+        &target,
+        &Default::default(),
+        &mut |_, _| Ok(()),
+    )
+    .unwrap();
     let csv = std::fs::read_to_string(&target).unwrap();
     let mut lines = csv.lines();
     assert!(lines.next().unwrap().contains(";Статус;Полки"));

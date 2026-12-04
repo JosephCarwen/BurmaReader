@@ -1,8 +1,34 @@
+import { en } from './en';
 import { formatNumber } from './format';
 import { ru, type Strings } from './ru';
 
-/** Строки текущего языка. Пока язык один — русский. */
-export const t: Strings = ru;
+export type UiLanguage = 'ru' | 'en';
+/** Языки интерфейса — названия на самих языках. */
+export const UI_LANGUAGES: { code: UiLanguage; name: string }[] = [
+  { code: 'ru', name: 'Русский' },
+  { code: 'en', name: 'English' },
+];
+/** Язык — в localStorage: он общий у главного окна и окон читалки и читается синхронно до первых строк. */
+const LANGUAGE_KEY = 'burma.lang';
+
+function savedLanguage(): UiLanguage {
+  try {
+    return localStorage.getItem(LANGUAGE_KEY) === 'en' ? 'en' : 'ru';
+  } catch {
+    return 'ru';
+  }
+}
+
+/** Язык интерфейса; по умолчанию русский. Меняется перезагрузкой окон (setUiLanguage). */
+export const uiLanguage: UiLanguage = savedLanguage();
+
+/** Строки текущего языка. */
+export const t: Strings = uiLanguage === 'en' ? en : ru;
+document.documentElement.lang = t.locale;
+
+export function setUiLanguage(code: UiLanguage): void {
+  localStorage.setItem(LANGUAGE_KEY, code);
+}
 
 // Форматтеры Intl дорого создавать, поэтому создаём их один раз (в таблице они вызываются на каждую ячейку).
 const dateFormat = new Intl.DateTimeFormat(t.locale, { day: '2-digit', month: '2-digit', year: 'numeric' });
