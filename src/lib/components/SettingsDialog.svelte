@@ -399,6 +399,23 @@
     </fieldset>
 
     <fieldset>
+      <legend>{t.commands.shortcuts.title}</legend>
+      <div class="path-row">
+        <span class="muted note">{t.commands.shortcuts.hint}</span>
+        <button
+          type="button"
+          class="button"
+          onclick={() => {
+            ui.settingsOpen = false;
+            ui.shortcutsOpen = true;
+          }}
+        >
+          {t.settings.shortcutsButton}
+        </button>
+      </div>
+    </fieldset>
+
+    <fieldset>
       <legend>{t.check.title}</legend>
       <div class="path-row custom-row">
         <p class="muted note grow">{t.check.settingsHint}</p>

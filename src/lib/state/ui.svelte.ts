@@ -60,6 +60,10 @@ class UiState {
   shelfDialog = $state<ShelfDialogRequest | null>(null);
   deviceFolder = $state<DeviceFolderRequest | null>(null);
   bookMenu = $state<BookMenuRequest | null>(null);
+  /** Палитра команд (Ctrl+K). */
+  paletteOpen = $state(false);
+  /** Окно «Горячие клавиши». */
+  shortcutsOpen = $state(false);
   toast = $state<string | null>(null);
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
 

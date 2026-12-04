@@ -22,6 +22,9 @@
   import StatusBar from './lib/components/StatusBar.svelte';
   import Toast from './lib/components/Toast.svelte';
   import Toolbar from './lib/components/Toolbar.svelte';
+  import CommandPalette from './lib/components/CommandPalette.svelte';
+  import ShortcutsDialog from './lib/components/ShortcutsDialog.svelte';
+  import { onWindowKey } from './lib/commands.svelte';
   import { t } from './lib/i18n';
   import { customColumns } from './lib/state/custom.svelte';
   import { importer } from './lib/state/importer.svelte';
@@ -35,6 +38,8 @@
     void customColumns.load();
   });
 </script>
+
+<svelte:window onkeydown={onWindowKey} />
 
 <div class="app">
   <Toolbar />
@@ -121,6 +126,12 @@
   {#key ui.deviceFolder}
     <DeviceFolderDialog request={ui.deviceFolder} />
   {/key}
+{/if}
+{#if ui.paletteOpen}
+  <CommandPalette />
+{/if}
+{#if ui.shortcutsOpen}
+  <ShortcutsDialog />
 {/if}
 {#if ui.bookMenu}
   {#key ui.bookMenu}

@@ -1,4 +1,3 @@
-import { actions } from './actions';
 import { library } from './state/library.svelte';
 
 export interface NavSteps {
@@ -19,27 +18,7 @@ export function handleNavKey(e: KeyboardEvent, steps: NavSteps): number | null {
   if (total === 0) return null;
   const ctrl = e.ctrlKey || e.metaKey;
 
-  if (ctrl && e.key.toLowerCase() === 'a') {
-    e.preventDefault();
-    void library.selectAll();
-    return null;
-  }
-  if (e.key === 'Enter') {
-    e.preventDefault();
-    actions.read();
-    return null;
-  }
-  // E — изменить метаданные (по физической клавише: работает и в русской раскладке).
-  if (e.code === 'KeyE' && !ctrl && !e.altKey && !e.shiftKey) {
-    e.preventDefault();
-    void actions.edit();
-    return null;
-  }
-  if (e.key === 'Delete') {
-    e.preventDefault();
-    void actions.remove();
-    return null;
-  }
+  // Enter, E, Delete, Ctrl+A — команды главного окна (commands.svelte.ts), их клавиши настраиваются.
 
   const current = library.currentIndex;
   let next: number;

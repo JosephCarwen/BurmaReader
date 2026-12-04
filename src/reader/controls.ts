@@ -1,5 +1,4 @@
 /** Действия читалки: клавиши по умолчанию, зоны щелчка по странице, запись и названия сочетаний клавиш. */
-import { t } from '../lib/i18n';
 
 export const ACTIONS = [
   'next',
@@ -77,37 +76,4 @@ export const DEFAULT_KEYS: KeyMap = {
 /** Зоны 3×3 по строкам: левая треть листает влево, правая — вправо, центр показывает панели. */
 export const DEFAULT_ZONES: readonly ZoneAction[] = ['left', 'none', 'right', 'left', 'bars', 'right', 'left', 'none', 'right'];
 
-/** Записанное сочетание: модификаторы в постоянном порядке и код клавиши. */
-export const COMBO = /^(Ctrl\+)?(Alt\+)?(Shift\+)?[A-Z][A-Za-z0-9]*$/;
-const MODIFIERS = /^(Control|Shift|Alt|Meta|OS)(Left|Right)?$/;
-/** Клавиши, которые нельзя назначить: Esc закрывает и отменяет, Tab переводит фокус. */
-const RESERVED = new Set(['Escape', 'Tab']);
-
-/** Сочетание нажатой клавиши; null — нажат только модификатор (или клавиша без кода). */
-export function comboOf(e: KeyboardEvent): string | null {
-  if (!e.code || MODIFIERS.test(e.code)) return null;
-  const parts: string[] = [];
-  if (e.ctrlKey || e.metaKey) parts.push('Ctrl');
-  if (e.altKey) parts.push('Alt');
-  if (e.shiftKey) parts.push('Shift');
-  parts.push(e.code);
-  return parts.join('+');
-}
-
-/** Можно ли назначить сочетание действию. */
-export function assignable(combo: string): boolean {
-  return COMBO.test(combo) && !RESERVED.has(combo.split('+').pop() ?? '');
-}
-
-/** Название сочетания для людей: «Ctrl+T», «Alt+←», «Пробел». */
-export function keyLabel(combo: string): string {
-  const parts = combo.split('+');
-  const code = parts.pop() ?? '';
-  const name =
-    t.reader.keyNames[code] ??
-    code
-      .replace(/^Key|^Digit/, '')
-      .replace(/^Numpad(.+)$/, 'Num $1')
-      .replace(/^Arrow/, '');
-  return [...parts, name].join('+');
-}
+export { COMBO, assignable, comboOf, keyLabel } from '../lib/keys';

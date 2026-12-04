@@ -169,17 +169,7 @@
     const query = library.query.trim();
     if (query) ui.searchDialog = { kind: 'saved', initial: { name: '', query }, previous: null };
   }
-
-  function onWindowKeydown(e: KeyboardEvent) {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-      e.preventDefault();
-      input.focus();
-      input.select();
-    }
-  }
 </script>
-
-<svelte:window onkeydown={onWindowKeydown} />
 
 <div class="searchbar">
   <button
