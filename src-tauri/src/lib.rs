@@ -19,6 +19,7 @@ pub mod library;
 mod memory;
 pub mod network;
 pub mod online;
+pub mod open_with;
 #[cfg(windows)]
 mod pdf_render;
 mod protocol;
@@ -38,6 +39,19 @@ use crate::state::AppState;
 
 pub fn run() {
     tauri::Builder::default()
+        // Первым: второй запуск (книга из Проводника) передаёт аргументы уже открытой программе.
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let files = open_with::book_args(&args, std::path::Path::new(&cwd));
+            if files.is_empty() {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            } else {
+                open_with::open_files(app, files);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("cover", protocol::cover)
         .register_asynchronous_uri_scheme_protocol("book", protocol::book)
@@ -91,6 +105,8 @@ pub fn run() {
             commands::remove_cover,
             commands::switch_library,
             reader::open_reader,
+            reader::replace_reader,
+            open_with::add_external_book,
             reader::reader_ready,
             reader::set_reader_look,
             reader::reader_book,
@@ -149,6 +165,12 @@ pub fn run() {
                 .name("open-library".into())
                 .spawn(move || handle.state::<AppState>().open_startup_library())?;
             window::spawn_show_fallback(app);
+            let args: Vec<String> = std::env::args().collect();
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let files = open_with::book_args(&args, &cwd);
+            if !files.is_empty() {
+                open_with::open_files(app.handle(), files);
+            }
             backup::spawn(app.handle().clone())?;
             watch::spawn(app.handle().clone())?;
             Ok(())

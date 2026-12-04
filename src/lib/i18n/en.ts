@@ -545,11 +545,18 @@ export const en: Strings = {
     close: 'Close',
   },
 
+  openWith: {
+    failed: (file: string, error: string) => `Could not open “${file}”: ${error}`,
+  },
+
   reader: {
     statusNotice: {
       read: 'Book marked as read',
       undo: 'Undo',
       close: 'Close',
+      external: 'This book is not in the library: position, bookmarks and highlights will not be saved',
+      add: 'Add to library',
+      adding: 'Adding…',
     },
     loading: 'Opening the book…',
     openFailed: 'Could not open the book',

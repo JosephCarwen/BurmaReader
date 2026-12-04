@@ -208,7 +208,7 @@ pub struct FinishedEvent {
 }
 
 /// Что сделать после импорта (в потоке импорта, до сообщения о конце).
-type AfterImport = Box<dyn FnOnce(&Library, &Summary) + Send>;
+pub type AfterImport = Box<dyn FnOnce(&Library, &Summary) + Send>;
 
 struct EventObserver {
     app: AppHandle,
@@ -256,6 +256,17 @@ impl ImportManager {
         let after: AfterImport = Box::new(move |lib, summary| {
             crate::watch::finish(lib, &files, summary, delete_added);
         });
+        self.start_with(app, lib, paths, Some(after))
+    }
+
+    /// Импорт с действием после него (в потоке импорта, до события import-finished).
+    pub fn start_after(
+        &self,
+        app: AppHandle,
+        lib: Arc<Library>,
+        paths: Vec<PathBuf>,
+        after: AfterImport,
+    ) -> Result<u64> {
         self.start_with(app, lib, paths, Some(after))
     }
 

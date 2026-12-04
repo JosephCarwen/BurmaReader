@@ -777,6 +777,9 @@ export const events = {
     listen<number | null>('reading-changed', (e) => cb(e.payload)),
   /** Подключили или отключили устройство (слежение — после первого api.devices()). */
   onDevicesChanged: (cb: () => void): Promise<UnlistenFn> => listen('devices-changed', () => cb()),
+  /** Книга из Проводника не открылась (src-tauri/src/open_with.rs): имя файла и ошибка ядра. */
+  onOpenFailed: (cb: (file: string, error: ApiError) => void): Promise<UnlistenFn> =>
+    listen<ApiError & { file: string }>('open-failed', (e) => cb(e.payload.file, e.payload)),
 };
 
 const coverBase = navigator.userAgent.includes('Windows') ? 'http://cover.localhost' : 'cover://localhost';

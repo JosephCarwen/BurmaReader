@@ -147,6 +147,16 @@ pub fn parse(path: &Path, format: Format) -> Result<ParsedBook> {
     Ok(book)
 }
 
+/// Только метаданные (у PDF без обложки: её рисует Windows.Data.Pdf — долго и только в STA).
+pub fn parse_meta(path: &Path, format: Format) -> Result<BookMeta> {
+    if format != Format::Pdf {
+        return Ok(parse(path, format)?.meta);
+    }
+    let mut meta = pdf::parse_meta(path)?;
+    normalize(&mut meta, path);
+    Ok(meta)
+}
+
 /// Чистит метаданные и подставляет значения по умолчанию.
 pub fn normalize(meta: &mut BookMeta, path: &Path) {
     meta.title = meta.title.as_deref().and_then(text::non_empty).or_else(|| {

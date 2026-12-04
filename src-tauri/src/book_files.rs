@@ -29,6 +29,31 @@ use crate::formats::fb2_html::{self, Fb2Book};
 use crate::formats::xhtml_split::{self, SPLIT_BYTES, Split, SplitInfo};
 use crate::formats::{Format, epub};
 use crate::library::{Library, reading};
+use crate::open_with;
+
+/// Откуда файл книги: открытая библиотека или файл, открытый «Открыть с помощью» без импорта
+/// (crate::open_with, в адресе вместо id библиотеки — `open_with::LIBRARY`).
+#[derive(Clone, Copy)]
+pub enum Source<'a> {
+    Library(&'a Library),
+    External,
+}
+
+impl Source<'_> {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Library(lib) => lib.id(),
+            Self::External => open_with::LIBRARY,
+        }
+    }
+
+    fn path(&self, id: i64, format: Format) -> Result<PathBuf> {
+        match self {
+            Self::Library(lib) => format_path(lib, id, format),
+            Self::External => open_with::path(id, format),
+        }
+    }
+}
 
 /// Предел для одного файла из архива и для FB2 из FB2.ZIP.
 const MAX_ENTRY_BYTES: u64 = 512 << 20;
@@ -51,10 +76,10 @@ struct BookKey {
 }
 
 impl BookKey {
-    fn new(lib: &Library, id: i64, format: Format, path: &Path) -> Result<Self> {
+    fn new(src: Source<'_>, id: i64, format: Format, path: &Path) -> Result<Self> {
         let meta = fs::metadata(path)?;
         Ok(Self {
-            library: lib.id().to_string(),
+            library: src.id().to_string(),
             id,
             format,
             len: meta.len(),
@@ -115,15 +140,15 @@ pub fn clear_caches() {
 }
 
 /// Книга FB2 (или FB2.ZIP), переведённая в XHTML.
-pub fn fb2_book(lib: &Library, id: i64, format: Format) -> Result<Arc<Fb2Book>> {
-    let path = format_path(lib, id, format)?;
-    FB2_CACHE.get_or_load(BookKey::new(lib, id, format, &path)?, || {
+pub fn fb2_book(src: Source<'_>, id: i64, format: Format) -> Result<Arc<Fb2Book>> {
+    let path = src.path(id, format)?;
+    FB2_CACHE.get_or_load(BookKey::new(src, id, format, &path)?, || {
         let bytes = if format == Format::Fbz {
             unzip_fb2(&path)?
         } else {
             fs::read(&path)?
         };
-        let base = format!("{ORIGIN}/{}/{id}/{}", lib.id(), format.code());
+        let base = format!("{ORIGIN}/{}/{id}/{}", src.id(), format.code());
         fb2_html::convert(&bytes, &base)
     })
 }
@@ -165,23 +190,23 @@ fn is_html(name: &str) -> bool {
 }
 
 /// Большие файлы XHTML книги EPUB, поделённые на части. Книга без больших файлов не читается.
-pub fn epub_splits(lib: &Library, id: i64, entries: &[ArchiveEntry]) -> Result<Arc<EpubSplits>> {
+pub fn epub_splits(src: Source<'_>, id: i64, entries: &[ArchiveEntry]) -> Result<Arc<EpubSplits>> {
     let big = entries
         .iter()
         .any(|e| e.size > SPLIT_BYTES as u64 && is_html(&e.name));
     if !big {
         return Ok(Arc::default());
     }
-    split_cache(lib, id, Some(entries))
+    split_cache(src, id, Some(entries))
 }
 
 fn split_cache(
-    lib: &Library,
+    src: Source<'_>,
     id: i64,
     entries: Option<&[ArchiveEntry]>,
 ) -> Result<Arc<EpubSplits>> {
-    let path = format_path(lib, id, Format::Epub)?;
-    SPLIT_CACHE.get_or_load(BookKey::new(lib, id, Format::Epub, &path)?, || {
+    let path = src.path(id, Format::Epub)?;
+    SPLIT_CACHE.get_or_load(BookKey::new(src, id, Format::Epub, &path)?, || {
         let listed;
         let entries = match entries {
             Some(entries) => entries,
@@ -254,7 +279,7 @@ pub fn epub_entries(path: &Path) -> Result<Vec<ArchiveEntry>> {
 
 /// Ответ протокола на запрос `method path` с необязательным заголовком Range.
 pub fn respond(
-    lib: &Library,
+    src: Source<'_>,
     method: &Method,
     path: &str,
     query: Option<&str>,
@@ -273,7 +298,7 @@ pub fn respond(
             .body(Vec::new())
             .unwrap_or_default();
     }
-    let response = match serve(lib, path, query, range) {
+    let response = match serve(src, path, query, range) {
         Ok(body) => {
             let builder = builder
                 .header(header::CONTENT_TYPE, body.content_type)
@@ -341,20 +366,20 @@ impl From<std::io::Error> for Failure {
 }
 
 fn serve(
-    lib: &Library,
+    src: Source<'_>,
     path: &str,
     query: Option<&str>,
     range: Option<&str>,
 ) -> Result<Body, Failure> {
     let (library, id, format, entry) =
         parse_path(path).ok_or(Error::InvalidInput("path".into()))?;
-    if library != lib.id() {
+    if library != src.id() {
         return Err(Error::NotFound.into());
     }
-    let file = format_path(lib, id, format)?;
+    let file = src.path(id, format)?;
     if let Some(entry) = entry {
         if matches!(format, Format::Fb2 | Format::Fbz) {
-            return fb2_part(lib, id, format, &entry);
+            return fb2_part(src, id, format, &entry);
         }
         if !matches!(format, Format::Epub | Format::Cbz) {
             return Err(Error::NotFound.into());
@@ -362,7 +387,7 @@ fn serve(
         if let Some(query) = query.filter(|q| !q.is_empty())
             && format == Format::Epub
         {
-            return epub_part(lib, id, &entry, query);
+            return epub_part(src, id, &entry, query);
         }
         let mut zip = ZipArchive::new(BufReader::new(File::open(&file)?)).map_err(Error::from)?;
         let bytes = epub::read_entry(&mut zip, &entry, MAX_ENTRY_BYTES)?.ok_or(Error::NotFound)?;
@@ -403,8 +428,8 @@ fn serve(
 }
 
 /// Часть большого файла EPUB (`?piece=<n>`) или в какой части какой id (`?anchors`).
-fn epub_part(lib: &Library, id: i64, entry: &str, query: &str) -> Result<Body, Failure> {
-    let splits = split_cache(lib, id, None)?;
+fn epub_part(src: Source<'_>, id: i64, entry: &str, query: &str) -> Result<Body, Failure> {
+    let splits = split_cache(src, id, None)?;
     let (bytes, split) = splits.docs.get(entry).ok_or(Error::NotFound)?;
     if query == "anchors" {
         return Ok(Body {
@@ -425,8 +450,8 @@ fn epub_part(lib: &Library, id: i64, entry: &str, query: &str) -> Result<Body, F
 }
 
 /// Раздел (`~s/<n>`) или картинка (`~b/<id>`) книги FB2.
-fn fb2_part(lib: &Library, id: i64, format: Format, part: &str) -> Result<Body, Failure> {
-    let book = fb2_book(lib, id, format)?;
+fn fb2_part(src: Source<'_>, id: i64, format: Format, part: &str) -> Result<Body, Failure> {
+    let book = fb2_book(src, id, format)?;
     if let Some(index) = part.strip_prefix("~s/") {
         let index: usize = index.parse().map_err(|_| Error::NotFound)?;
         let html = book.sections.get(index).ok_or(Error::NotFound)?;

@@ -37,19 +37,30 @@ pub fn book<R: Runtime>(
             .headers()
             .get(header::RANGE)
             .and_then(|v| v.to_str().ok());
-        let response = match app.state::<AppState>().library() {
-            Ok(lib) => book_files::respond(
-                &lib,
+        let path = request.uri().path();
+        let response = if crate::open_with::is_external(path) {
+            book_files::respond(
+                book_files::Source::External,
                 request.method(),
-                request.uri().path(),
+                path,
                 request.uri().query(),
                 range,
-            ),
-            Err(_) => Response::builder()
-                .status(503)
-                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-                .body(Vec::new())
-                .unwrap_or_default(),
+            )
+        } else {
+            match app.state::<AppState>().library() {
+                Ok(lib) => book_files::respond(
+                    book_files::Source::Library(&lib),
+                    request.method(),
+                    path,
+                    request.uri().query(),
+                    range,
+                ),
+                Err(_) => Response::builder()
+                    .status(503)
+                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                    .body(Vec::new())
+                    .unwrap_or_default(),
+            }
         };
         responder.respond(response);
     });

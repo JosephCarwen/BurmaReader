@@ -5,7 +5,7 @@
 //! проверяют id библиотеки, чтобы после её смены окно не писало в чужую базу.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -16,7 +16,7 @@ use tauri::{
     WebviewWindowBuilder, Window, WindowEvent,
 };
 
-use crate::book_files::{self, ArchiveEntry, SplitEntry};
+use crate::book_files::{self, ArchiveEntry, Source, SplitEntry};
 use crate::config::WindowSize;
 use crate::error::{Error, Result};
 use crate::formats::Format;
@@ -27,6 +27,7 @@ use crate::library::reading::{
 };
 use crate::library::shelves::{self, ReadStatus};
 use crate::library::{Library, now};
+use crate::open_with;
 use crate::state::{AppState, EVENT_LIBRARY_CHANGED};
 
 const LABEL_PREFIX: &str = "reader-";
@@ -69,45 +70,86 @@ pub async fn open_reader(
     format: Option<String>,
     requested_at: Option<f64>,
 ) -> Result<()> {
-    let started = Instant::now();
     let lib = state.library()?;
+    open_book(&app, &lib, id, format.as_deref(), requested_at).map(|_| ())
+}
+
+/// Окно книги библиотеки; возвращает его метку.
+pub fn open_book(
+    app: &AppHandle,
+    lib: &Library,
+    id: i64,
+    format: Option<&str>,
+    requested_at: Option<f64>,
+) -> Result<String> {
+    let started = Instant::now();
     let (format, title, authors) = lib.read(|c| {
-        let format = reading::choose_format(c, id, format.as_deref())?;
+        let format = reading::choose_format(c, id, format)?;
         let (title, authors) = reading::title(c, id)?;
         Ok((format, title, authors))
     })?;
-    let label = label_for(id, format);
+    let url = format!(
+        "reader.html?library={}&id={id}&format={}",
+        lib.id(),
+        format.code()
+    );
+    open_window(
+        app,
+        label_for(id, format),
+        &window_title(&title, &authors),
+        url,
+        (started, requested_at),
+    )
+}
+
+/// Окно файла, открытого без импорта (crate::open_with); возвращает его метку.
+pub fn open_external(app: &AppHandle, id: i64, book: &open_with::External) -> Result<String> {
+    let label = format!(
+        "{LABEL_PREFIX}x{id}-{}",
+        book.format.code().to_ascii_lowercase()
+    );
+    let url = format!(
+        "reader.html?library={}&id={id}&format={}",
+        open_with::LIBRARY,
+        book.format.code()
+    );
+    let title = window_title(&book.title, &book.authors);
+    open_window(app, label, &title, url, (Instant::now(), None))
+}
+
+fn open_window(
+    app: &AppHandle,
+    label: String,
+    title: &str,
+    url: String,
+    opening: Opening,
+) -> Result<String> {
     if let Some(window) = app.get_webview_window(&label) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
-        return Ok(());
+        return Ok(label);
     }
     {
-        let mut opening = lock(&OPENING);
-        let opening = opening.get_or_insert_with(HashMap::new);
+        let mut pending = lock(&OPENING);
+        let pending = pending.get_or_insert_with(HashMap::new);
         // Двойной щелчок и Enter подряд: окно уже создаётся.
-        if opening.contains_key(&label) {
-            return Ok(());
+        if pending.contains_key(&label) {
+            return Ok(label);
         }
-        opening.insert(label.clone(), (started, requested_at));
+        pending.insert(label.clone(), opening);
     }
 
-    let saved = state.settings().reader_window;
-    let place = placement(&app, saved);
+    let saved = app.state::<AppState>().settings().reader_window;
+    let place = placement(app, saved);
     let size = WindowSize {
         width: place.width,
         height: place.height,
         maximized: saved.is_some_and(|s| s.maximized),
     };
     *lock(&LAST_SIZE) = Some(size);
-    let url = format!(
-        "reader.html?library={}&id={id}&format={}",
-        lib.id(),
-        format.code()
-    );
-    let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
-        .title(window_title(&title, &authors))
+    let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
+        .title(title)
         .inner_size(place.width, place.height)
         .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
         .position(place.x, place.y)
@@ -118,15 +160,43 @@ pub async fn open_reader(
         Ok(window) => {
             crate::context_menu::limit(&window);
             spawn_show_fallback(window);
-            Ok(())
+            Ok(label)
         }
         Err(e) => {
-            if let Some(opening) = lock(&OPENING).as_mut() {
-                opening.remove(&label);
+            if let Some(pending) = lock(&OPENING).as_mut() {
+                pending.remove(&label);
             }
             Err(Error::Other(e.to_string()))
         }
     }
+}
+
+/// Книгу из окна без импорта добавили в библиотеку: открывается окно книги библиотеки, а это
+/// закрывается, когда новое показано (не дольше SHOW_FALLBACK).
+#[tauri::command]
+pub async fn replace_reader(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    id: i64,
+    format: String,
+) -> Result<()> {
+    let lib = state.library()?;
+    let label = open_book(&app, &lib, id, Some(&format), None)?;
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        while started.elapsed() < SHOW_FALLBACK {
+            let shown = app
+                .get_webview_window(&label)
+                .is_some_and(|w| w.is_visible().unwrap_or(false));
+            if shown {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let _ = window.destroy();
+    });
+    Ok(())
 }
 
 /// Цвета окна под тему читалки: заголовок окна и фон (виден при изменении размера).
@@ -212,36 +282,82 @@ pub fn load_reader_book(lib: &Library, id: i64, format: Format) -> Result<Reader
     })?;
     let file = file.ok_or(Error::NotFound)?;
     let path = lib.book_dir(&file.dir).join(&file.file_name);
-    let size = std::fs::metadata(&path)?.len();
-    let entries = match format {
-        Format::Epub => book_files::epub_entries(&path)?,
-        Format::Cbz => book_files::cbz_pages(&path)?,
-        _ => Vec::new(),
-    };
-    let splits = if format == Format::Epub {
-        book_files::epub_splits(lib, id, &entries)?.entries()
-    } else {
-        Vec::new()
-    };
-    let fb2 = if matches!(format, Format::Fb2 | Format::Fbz) {
-        Some(book_files::fb2_book(lib, id, format)?.manifest.clone())
-    } else {
-        None
-    };
+    let contents = contents(Source::Library(lib), id, format, &path)?;
     Ok(ReaderBook {
         library: lib.id().to_string(),
         id,
         title,
         authors,
         format: format.code(),
-        size,
-        entries,
-        splits,
-        fb2,
+        size: contents.size,
+        entries: contents.entries,
+        splits: contents.splits,
+        fb2: contents.fb2,
         progress,
         bookmarks,
         highlights,
         speed,
+    })
+}
+
+/// Файл, открытый без импорта: позиции и выделений нет, скорость чтения — общая по библиотеке.
+fn load_external_book(lib: Option<&Library>, id: i64, format: Format) -> Result<ReaderBook> {
+    let book = open_with::get(id)?;
+    if book.format != format {
+        return Err(Error::NotFound);
+    }
+    let speed = match lib {
+        Some(lib) => lib.read(|c| reading::speed(c, 0, format, now()))?,
+        None => ReadingSpeed::default(),
+    };
+    let contents = contents(Source::External, id, format, &book.path)?;
+    Ok(ReaderBook {
+        library: open_with::LIBRARY.to_string(),
+        id,
+        title: book.title.clone(),
+        authors: book.authors.clone(),
+        format: format.code(),
+        size: contents.size,
+        entries: contents.entries,
+        splits: contents.splits,
+        fb2: contents.fb2,
+        progress: None,
+        bookmarks: Vec::new(),
+        highlights: Vec::new(),
+        speed,
+    })
+}
+
+struct Contents {
+    size: u64,
+    entries: Vec<ArchiveEntry>,
+    splits: Vec<SplitEntry>,
+    fb2: Option<Manifest>,
+}
+
+/// Устройство файла книги: файлы архива, большие файлы XHTML, разделы FB2.
+fn contents(src: Source<'_>, id: i64, format: Format, path: &Path) -> Result<Contents> {
+    let size = std::fs::metadata(path)?.len();
+    let entries = match format {
+        Format::Epub => book_files::epub_entries(path)?,
+        Format::Cbz => book_files::cbz_pages(path)?,
+        _ => Vec::new(),
+    };
+    let splits = if format == Format::Epub {
+        book_files::epub_splits(src, id, &entries)?.entries()
+    } else {
+        Vec::new()
+    };
+    let fb2 = if matches!(format, Format::Fb2 | Format::Fbz) {
+        Some(book_files::fb2_book(src, id, format)?.manifest.clone())
+    } else {
+        None
+    };
+    Ok(Contents {
+        size,
+        entries,
+        splits,
+        fb2,
     })
 }
 
@@ -252,8 +368,12 @@ pub async fn reader_book(
     id: i64,
     format: String,
 ) -> Result<ReaderBook> {
-    let lib = library_for(&state, &library)?;
     let format = parse_format(&format)?;
+    if library == open_with::LIBRARY {
+        let lib = state.ready_library();
+        return blocking(move || load_external_book(lib.as_deref(), id, format)).await;
+    }
+    let lib = library_for(&state, &library)?;
     blocking(move || load_reader_book(&lib, id, format)).await
 }
 

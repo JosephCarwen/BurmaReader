@@ -40,6 +40,78 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "epub"
+        ],
+        "name": "EPUB",
+        "description": "Книга EPUB",
+        "role": "Viewer",
+        "mimeType": "application/epub+zip"
+      },
+      {
+        "ext": [
+          "fb2"
+        ],
+        "name": "FB2",
+        "description": "Книга FictionBook",
+        "role": "Viewer",
+        "mimeType": "application/x-fictionbook+xml"
+      },
+      {
+        "ext": [
+          "fbz"
+        ],
+        "name": "FBZ",
+        "description": "Книга FictionBook в архиве",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "mobi"
+        ],
+        "name": "MOBI",
+        "description": "Книга Mobipocket",
+        "role": "Viewer",
+        "mimeType": "application/x-mobipocket-ebook"
+      },
+      {
+        "ext": [
+          "azw3",
+          "azw"
+        ],
+        "name": "AZW3",
+        "description": "Книга Kindle",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "prc"
+        ],
+        "name": "PRC",
+        "description": "Книга Mobipocket",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "cbz"
+        ],
+        "name": "CBZ",
+        "description": "Комикс CBZ",
+        "role": "Viewer",
+        "mimeType": "application/vnd.comicbook+zip"
+      },
+      {
+        "ext": [
+          "pdf"
+        ],
+        "name": "PDF",
+        "description": "Документ PDF",
+        "role": "Viewer",
+        "mimeType": "application/pdf"
+      }
     ]
   }
 }

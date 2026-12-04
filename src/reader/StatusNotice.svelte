@@ -24,6 +24,17 @@
       <X size={16} />
     </button>
   </div>
+{:else if reader.external && !reader.externalClosed}
+  <!-- Файл открыт без импорта («Открыть с помощью»). -->
+  <div class="status-notice" role="status">
+    <span>{strings.external}</span>
+    <button class="button" disabled={reader.adding} onclick={() => void reader.addToLibrary()}>
+      {reader.adding ? strings.adding : strings.add}
+    </button>
+    <button class="icon-button" title={strings.close} aria-label={strings.close} onclick={() => (reader.externalClosed = true)}>
+      <X size={16} />
+    </button>
+  </div>
 {/if}
 
 <style>

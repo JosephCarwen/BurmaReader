@@ -10,8 +10,15 @@ use crate::text;
 const COVER_RENDER_HEIGHT: u32 = 600;
 
 pub fn parse(path: &Path) -> Result<ParsedBook> {
+    let meta = parse_meta(path)?;
+    let cover = render_cover(path);
+    Ok(ParsedBook { meta, cover })
+}
+
+/// Только метаданные: обложку (первую страницу) не рисует.
+pub fn parse_meta(path: &Path) -> Result<BookMeta> {
     let info = lopdf::Document::load_metadata(path)?;
-    let meta = BookMeta {
+    Ok(BookMeta {
         title: info
             .title
             .as_deref()
@@ -25,9 +32,7 @@ pub fn parse(path: &Path) -> Result<ParsedBook> {
         description: info.subject.as_deref().and_then(text::non_empty),
         published: info.creation_date.as_deref().and_then(pdf_date),
         ..Default::default()
-    };
-    let cover = render_cover(path);
-    Ok(ParsedBook { meta, cover })
+    })
 }
 
 #[cfg(windows)]

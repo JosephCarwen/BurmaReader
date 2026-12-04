@@ -10,6 +10,7 @@ import { Footnote } from './footnote.svelte';
 import { t } from '../lib/i18n';
 import { isApiError } from '../lib/api';
 import {
+  EXTERNAL_LIBRARY,
   readerApi,
   type Bookmark,
   type BookFormat,
@@ -22,7 +23,7 @@ import {
 import { BookLoadError, openBook } from './book';
 import type { Book } from '../../vendor/foliate-js/types';
 import type { MenuEntry } from '../lib/components/ContextMenu.svelte';
-import { colorValue, drawHighlight, highlightsMarkdown, rangeFraction, rangeRect, sectionLookup, type HighlightColor, type Rect } from './highlights';
+import { colorValue, drawHighlight, highlightsMarkdown, rangeFraction, rangeRect, sectionLookup, type HighlightColor, type HighlightStyle, type Rect } from './highlights';
 import { findImported, importedPage, isImported, isPending, LOST, PENDING, type FoundPlace } from './imported';
 import { moonPlace, resolveMoon } from './moon';
 import { BookMap, unitsPerMinute } from './progress';
@@ -122,6 +123,9 @@ class ReaderState {
   menu = $state.raw<{ x: number; y: number; items: MenuEntry[] } | null>(null);
   /** Короткое сообщение вверху окна (картинка скопирована, файл сохранён, ошибка); исчезает само. */
   toast = $state<string | null>(null);
+  /** Книгу без импорта добавляют в библиотеку; читатель закрыл предложение добавить. */
+  adding = $state(false);
+  externalClosed = $state(false);
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
   fixedLayout = $state(false);
   canGoBack = $state(false);
@@ -186,6 +190,8 @@ class ReaderState {
   /** Позиция, ждущая сохранения: раздел и диапазон начала страницы — для координат MoonReader. */
   #pending: (ReadingProgress & { index: number | null; range: Range | null }) | null = null;
   #saved: string | null = null;
+  /** Последняя позиция, отданная на сохранение (переносится в библиотеку у книги без импорта). */
+  #current: ReadingProgress | null = null;
   /**
    * Книга открыта на позиции из MoonReader (синхронизация через WebDAV): её координаты и позиция
    * показанной страницы. Пока читатель не ушёл с неё, сохраняются те же координаты — пересчёт от
@@ -528,6 +534,36 @@ class ReaderState {
     }
   }
 
+  /** Файл открыт без импорта (src-tauri/src/open_with.rs): позиция, закладки и выделения — только в окне. */
+  get external(): boolean {
+    return this.ref.library === EXTERNAL_LIBRARY;
+  }
+
+  /**
+   * Добавляет книгу без импорта в библиотеку: обычный импорт, затем позиция, закладки и выделения
+   * переходят к книге библиотеки, и вместо этого окна открывается её окно.
+   */
+  async addToLibrary(): Promise<void> {
+    if (!this.external || this.adding) return;
+    this.adding = true;
+    try {
+      const added = await readerApi.addExternal(this.ref.id);
+      const ref: BookRef = { library: added.library, id: added.id, format: this.ref.format };
+      await this.#flushProgress();
+      if (this.#current) await readerApi.saveProgress(ref, this.#current);
+      for (const { position, percent, label, excerpt } of this.bookmarks) {
+        await readerApi.addBookmark(ref, { position, percent, label, excerpt });
+      }
+      for (const { position, percent, color, style, text, note, chapter } of this.highlights) {
+        await readerApi.addHighlight(ref, { position, percent, color: color as HighlightColor, style: style as HighlightStyle, text, note, chapter });
+      }
+      await readerApi.replaceReader(added.id, this.ref.format);
+    } catch (err) {
+      this.showToast(errorText(err));
+      this.adding = false;
+    }
+  }
+
   /** Сохраняет позицию и сессию чтения сразу. */
   flush(): Promise<void> {
     return Promise.all([this.#flushProgress(), this.session.flush()]).then(() => {});
@@ -539,6 +575,7 @@ class ReaderState {
     this.#pending = null;
     if (progress && progress.position !== this.#saved) {
       const saved: ReadingProgress = { position: progress.position, percent: progress.percent, moon: this.#moon(progress) };
+      this.#current = saved;
       this.#saving = this.#saving.then(() =>
         readerApi
           .saveProgress(this.ref, saved)

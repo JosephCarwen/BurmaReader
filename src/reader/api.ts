@@ -204,32 +204,77 @@ export interface Lookup {
   indexing: boolean;
 }
 
+/** «Библиотека» файлов, открытых без импорта (src-tauri/src/open_with.rs). */
+export const EXTERNAL_LIBRARY = '~file';
+const external = (library: string) => library === EXTERNAL_LIBRARY;
+
+/**
+ * Закладки и выделения книги без импорта живут только в окне (номера отрицательные), пока её не
+ * добавят в библиотеку (state.svelte.ts: addToLibrary).
+ */
+let localId = 0;
+const localHighlights = new Map<number, Highlight>();
+const nowSecs = () => Math.floor(Date.now() / 1000);
+
+function localHighlight(highlight: NewHighlight): Highlight {
+  const now = nowSecs();
+  const saved: Highlight = { ...highlight, id: --localId, createdAt: now, updatedAt: now };
+  localHighlights.set(saved.id, saved);
+  return saved;
+}
+
+function localUpdate(id: number, changes: HighlightChanges): Highlight {
+  const current = localHighlights.get(id);
+  if (!current) throw new Error('no highlight');
+  const note = changes.note === undefined ? current.note : changes.note.trim() || null;
+  const updated: Highlight = { ...current, ...changes, note, updatedAt: nowSecs() };
+  localHighlights.set(id, updated);
+  return updated;
+}
+
 export const readerApi = {
   book: (ref: BookRef) => invoke<ReaderBook>('reader_book', { ...ref }),
   ready: (look: ReaderLook) => invoke<number>('reader_ready', { look }),
   setLook: (look: ReaderLook) => invoke<void>('set_reader_look', { look }),
   saveProgress: (ref: BookRef, progress: ReadingProgress) =>
-    invoke<void>('save_reading_progress', { ...ref, ...progress }),
-  addBookmark: (ref: BookRef, bookmark: NewBookmark) => invoke<Bookmark>('add_bookmark', { ...ref, bookmark }),
-  removeBookmark: (library: string, bookmark: number) => invoke<void>('remove_bookmark', { library, bookmark }),
-  addHighlight: (ref: BookRef, highlight: NewHighlight) => invoke<Highlight>('add_highlight', { ...ref, highlight }),
+    external(ref.library) ? Promise.resolve() : invoke<void>('save_reading_progress', { ...ref, ...progress }),
+  addBookmark: (ref: BookRef, bookmark: NewBookmark) =>
+    external(ref.library)
+      ? Promise.resolve<Bookmark>({ ...bookmark, id: --localId, createdAt: nowSecs() })
+      : invoke<Bookmark>('add_bookmark', { ...ref, bookmark }),
+  removeBookmark: (library: string, bookmark: number) =>
+    external(library) ? Promise.resolve() : invoke<void>('remove_bookmark', { library, bookmark }),
+  addHighlight: (ref: BookRef, highlight: NewHighlight) =>
+    external(ref.library) ? Promise.resolve(localHighlight(highlight)) : invoke<Highlight>('add_highlight', { ...ref, highlight }),
   updateHighlight: (library: string, highlight: number, changes: HighlightChanges) =>
-    invoke<Highlight>('update_highlight', { library, highlight, changes }),
-  removeHighlight: (library: string, highlight: number) => invoke<void>('remove_highlight', { library, highlight }),
+    external(library)
+      ? Promise.resolve().then(() => localUpdate(highlight, changes))
+      : invoke<Highlight>('update_highlight', { library, highlight, changes }),
+  removeHighlight: (library: string, highlight: number) =>
+    external(library)
+      ? Promise.resolve(void localHighlights.delete(highlight))
+      : invoke<void>('remove_highlight', { library, highlight }),
   /** Записывает места выделений и закладок из MoonReader, найденные по тексту; сколько записано. */
   resolveImported: (ref: BookRef, places: FoundPlace[]) =>
-    invoke<number>('resolve_imported', { library: ref.library, id: ref.id, places }),
+    external(ref.library) ? Promise.resolve(0) : invoke<number>('resolve_imported', { library: ref.library, id: ref.id, places }),
   /** Сохраняет текст в файл .md, выбранный в окне сохранения; путь или null (сохранение отменили). */
   exportHighlights: (fileName: string, text: string) => invoke<string | null>('export_highlights', { fileName, text }),
   /** Окно сохранения картинки PNG; false — сохранение отменили (выбранный файл ядро помнит для saveImage). */
   chooseImagePath: (fileName: string) => invoke<boolean>('choose_image_path', { fileName }),
   /** Записывает PNG в файл, выбранный в chooseImagePath; путь файла. */
   saveImage: (png: Uint8Array) => invoke<string>('save_image', png),
-  saveSession: (ref: BookRef, session: SessionData) => invoke<SavedSession>('save_reading_session', { ...ref, session }),
+  saveSession: (ref: BookRef, session: SessionData) =>
+    external(ref.library)
+      ? Promise.resolve<SavedSession>({ id: session.id ?? --localId, status: null })
+      : invoke<SavedSession>('save_reading_session', { ...ref, session }),
   setStatus: (ref: BookRef, status: ReadStatus) =>
-    invoke<void>('set_reading_status', { library: ref.library, id: ref.id, status }),
+    external(ref.library) ? Promise.resolve() : invoke<void>('set_reading_status', { library: ref.library, id: ref.id, status }),
   /** Семейства шрифтов Windows по алфавиту. */
   systemFonts: () => invoke<string[]>('system_fonts'),
   /** Перевод слова во включённых словарях (с начальными формами). */
   lookupWord: (query: string) => invoke<Lookup>('lookup_word', { query }),
+  /** Добавляет файл, открытый без импорта, в библиотеку; книга библиотеки. */
+  addExternal: (id: number) => invoke<{ library: string; id: number }>('add_external_book', { id }),
+  /** Открывает книгу библиотеки и закрывает это окно, когда она показана. */
+  replaceReader: (id: number, format: BookFormat) => invoke<void>('replace_reader', { id, format }),
 };

@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use burmareader_lib::book_files;
+use burmareader_lib::book_files::{self, Source};
 use burmareader_lib::formats::Format;
 use burmareader_lib::import::{self, Observer, Progress};
 use burmareader_lib::library::Library;
@@ -12,6 +12,7 @@ use burmareader_lib::library::queries::{self, Sort};
 use burmareader_lib::library::reading::{
     self, HighlightChanges, NewBookmark, NewHighlight, SessionData,
 };
+use burmareader_lib::open_with;
 use burmareader_lib::reader::load_reader_book;
 use tauri::http::{Method, StatusCode, header};
 
@@ -320,7 +321,7 @@ fn serves_book_files() {
     let cache = tempfile::tempdir().unwrap();
     let lib = library(root.path(), cache.path());
     let get = |path: String, range: Option<&str>| {
-        book_files::respond(&lib, &Method::GET, &path, None, range)
+        book_files::respond(Source::Library(&lib), &Method::GET, &path, None, range)
     };
     let lib_id = lib.id().to_string();
 
@@ -379,7 +380,7 @@ fn serves_book_files() {
     );
 
     let preflight = book_files::respond(
-        &lib,
+        Source::Library(&lib),
         &Method::OPTIONS,
         &format!("/{lib_id}/{epub}/EPUB"),
         None,
@@ -444,7 +445,7 @@ fn serves_epub_pieces_and_fb2_sections() {
     assert_eq!(summary.progress.added, 1, "{summary:?}");
     let lib_id = lib.id().to_string();
     let get = |path: String, query: Option<&str>| {
-        book_files::respond(&lib, &Method::GET, &path, query, None)
+        book_files::respond(Source::Library(&lib), &Method::GET, &path, query, None)
     };
 
     // Большой файл EPUB: читалка узнаёт о частях из reader_book и берёт их по одной.
@@ -695,4 +696,36 @@ fn records_sessions_speed_and_statistics() {
         )
         .unwrap();
     assert_eq!(active, 91_000);
+}
+
+#[test]
+fn finds_opened_files_in_library() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let lib = library(root.path(), cache.path());
+    let find = |path: &Path, format: Format| {
+        let meta = burmareader_lib::formats::parse_meta(path, format).unwrap();
+        lib.read(|c| open_with::find(c, &lib, path, format, &meta))
+            .unwrap()
+    };
+    let epub = fixtures().join("epub3.epub");
+    let id = find(&epub, Format::Epub).expect("исходный файл импорта");
+    assert!(find(&fixtures().join("meta.pdf"), Format::Pdf).is_some());
+
+    // Файл в папке библиотеки.
+    let file = lib
+        .read(|c| reading::format_file(c, id, Format::Epub))
+        .unwrap()
+        .unwrap();
+    let inside = lib.book_dir(&file.dir).join(&file.file_name);
+    assert_eq!(find(&inside, Format::Epub), Some(id));
+
+    // Та же книга под другим именем — по названию и авторам.
+    let other = tempfile::tempdir().unwrap();
+    let renamed = other.path().join("другое имя.epub");
+    std::fs::copy(&epub, &renamed).unwrap();
+    assert_eq!(find(&renamed, Format::Epub), Some(id));
+
+    // Другая книга.
+    assert_eq!(find(&fixtures().join("epub2.epub"), Format::Epub), None);
 }

@@ -25,12 +25,21 @@
   import CommandPalette from './lib/components/CommandPalette.svelte';
   import ShortcutsDialog from './lib/components/ShortcutsDialog.svelte';
   import { onWindowKey } from './lib/commands.svelte';
+  import { events } from './lib/api';
+  import { errorText } from './lib/errors';
+  import { onMount } from 'svelte';
   import { t } from './lib/i18n';
   import { customColumns } from './lib/state/custom.svelte';
   import { importer } from './lib/state/importer.svelte';
   import { layout } from './lib/state/layout.svelte';
   import { library } from './lib/state/library.svelte';
   import { ui } from './lib/state/ui.svelte';
+
+  // Книга из Проводника не открылась (открывает её ядро, сообщает сюда).
+  onMount(() => {
+    const unlisten = events.onOpenFailed((file, error) => ui.notify(t.openWith.failed(file, errorText(error))));
+    return () => void unlisten.then((stop) => stop());
+  });
 
   // Свои столбцы — при запуске и после изменений библиотеки (в том числе смены папки).
   $effect(() => {
