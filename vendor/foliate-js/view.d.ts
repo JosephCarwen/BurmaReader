@@ -39,6 +39,12 @@ export interface Renderer extends HTMLElement {
   readonly canAutoScroll?: boolean;
   /** BurmaReader, только у foliate-paginator: сдвинуть текст на dy px; false — раздел кончился. */
   autoScroll?(dy: number): boolean;
+  /** BurmaReader, только у foliate-paginator: лента страниц (атрибут strip — две колонки и прокрутка). */
+  readonly strip?: boolean;
+  /** BurmaReader: пикселей сдвига на пиксель вертикальной прокрутки (у ленты — меньше 1). */
+  readonly autoScrollScale?: number;
+  /** BurmaReader: сдвинуть ленту плавно на dx px; false — край раздела. */
+  stripBy?(dx: number): boolean;
   /** Только у foliate-paginator: видимая высота (в режиме страниц — ширина) и высота раздела, px. */
   readonly size?: number;
   readonly viewSize?: number;

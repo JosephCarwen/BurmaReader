@@ -16,6 +16,7 @@
     TAB_FIELDS,
     THEME_CHOICES,
     THEMES,
+    TURN_ANIMATIONS,
     type CustomColors,
     type ReaderSettings,
     type SettingsTab,
@@ -95,7 +96,7 @@
     settings.set({ [key]: Math.min(max, Math.max(min, value)) });
   }
 
-  function slider<K extends 'margin' | 'marginY' | 'maxWidth' | 'brightness'>(key: K) {
+  function slider<K extends 'margin' | 'marginY' | 'maxWidth' | 'brightness' | 'animationMs'>(key: K) {
     return (e: Event) => settings.set({ [key]: Number((e.currentTarget as HTMLInputElement).value) } as Partial<ReaderSettings>);
   }
 
@@ -282,10 +283,34 @@
         </section>
       {/if}
 
-      <section class="checks">
-        {#if !reader.fixedLayout && s.flow === 'paginated'}
-          <label><input type="checkbox" checked={s.animation} onchange={(e) => settings.set({ animation: e.currentTarget.checked })} /> {text.animation}</label>
+      {#if reader.fixedLayout || s.flow === 'paginated'}
+        <section>
+          <h3>{text.animation}</h3>
+          <div class="segmented">
+            {#each TURN_ANIMATIONS as kind (kind)}
+              <button aria-pressed={s.animation === kind} onclick={() => settings.set({ animation: kind })}>{text.animations[kind]}</button>
+            {/each}
+          </div>
+        </section>
+        {#if s.animation !== 'none'}
+          <section>
+            <h3><label for="reader-animation-ms">{text.animationMs}</label></h3>
+            <div class="with-value">
+              <input id="reader-animation-ms" type="range" {...LIMITS.animationMs} value={s.animationMs} oninput={slider('animationMs')} />
+              <span class="value">{text.ms(s.animationMs)}</span>
+            </div>
+          </section>
+          <section>
+            <h3>{text.animationEase}</h3>
+            <div class="segmented">
+              <button aria-pressed={s.animationEase === 'linear'} onclick={() => settings.set({ animationEase: 'linear' })}>{text.easeLinear}</button>
+              <button aria-pressed={s.animationEase === 'ease'} onclick={() => settings.set({ animationEase: 'ease' })}>{text.easeOut}</button>
+            </div>
+          </section>
         {/if}
+      {/if}
+
+      <section class="checks">
         <label title={text.autoHideBarsHint}>
           <input type="checkbox" checked={s.autoHideBars} onchange={(e) => settings.set({ autoHideBars: e.currentTarget.checked })} />
           {text.autoHideBars}
@@ -332,6 +357,14 @@
           <input type="checkbox" checked={s.wheelInvert} disabled={!s.wheel} onchange={(e) => settings.set({ wheelInvert: e.currentTarget.checked })} />
           {text.wheelInvert}
         </label>
+      </section>
+
+      <section>
+        <h3>{text.footnotes}</h3>
+        <div class="segmented" title={text.footnotesHint}>
+          <button aria-pressed={s.footnotes === 'popup'} onclick={() => settings.set({ footnotes: 'popup' })}>{text.footnotesPopup}</button>
+          <button aria-pressed={s.footnotes === 'jump'} onclick={() => settings.set({ footnotes: 'jump' })}>{text.footnotesJump}</button>
+        </div>
       </section>
 
       <section>

@@ -55,3 +55,47 @@
   --border: #242529;
   --border-strong: #33353a;
 }
+
+/* Анимация листания (src/reader/turn.ts): анимируется только область книги, панели — нет. */
+:root {
+  view-transition-name: none;
+}
+
+.book {
+  view-transition-name: book-page;
+}
+
+::view-transition-group(book-page) {
+  overflow: hidden;
+  animation-duration: var(--turn-ms, 250ms);
+  animation-timing-function: var(--turn-ease, ease-out);
+}
+
+::view-transition-old(book-page),
+::view-transition-new(book-page) {
+  height: 100%;
+  animation-duration: var(--turn-ms, 250ms);
+  animation-timing-function: var(--turn-ease, ease-out);
+}
+
+:root[data-turn='slide'][data-turn-from='right']::view-transition-old(book-page) { animation-name: turn-out-left; }
+:root[data-turn='slide'][data-turn-from='right']::view-transition-new(book-page) { animation-name: turn-in-right; }
+:root[data-turn='slide'][data-turn-from='left']::view-transition-old(book-page) { animation-name: turn-out-right; }
+:root[data-turn='slide'][data-turn-from='left']::view-transition-new(book-page) { animation-name: turn-in-left; }
+
+:root[data-turn='cover']::view-transition-old(book-page) { animation: none; }
+:root[data-turn='cover']::view-transition-new(book-page) {
+  box-shadow: 0 0 24px rgb(0 0 0 / 35%);
+}
+:root[data-turn='cover'][data-turn-from='right']::view-transition-new(book-page) { animation-name: turn-in-right; }
+:root[data-turn='cover'][data-turn-from='left']::view-transition-new(book-page) { animation-name: turn-in-left; }
+
+:root[data-turn='fade']::view-transition-old(book-page) { animation-name: turn-fade-out; }
+:root[data-turn='fade']::view-transition-new(book-page) { animation-name: turn-fade-in; }
+
+@keyframes turn-out-left { to { transform: translateX(-100%); } }
+@keyframes turn-out-right { to { transform: translateX(100%); } }
+@keyframes turn-in-right { from { transform: translateX(100%); } }
+@keyframes turn-in-left { from { transform: translateX(-100%); } }
+@keyframes turn-fade-out { to { opacity: 0; } }
+@keyframes turn-fade-in { from { opacity: 0; } }

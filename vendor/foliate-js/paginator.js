@@ -438,7 +438,7 @@ class View {
 export class Paginator extends HTMLElement {
     static observedAttributes = [
         'flow', 'gap', 'margin',
-        'max-inline-size', 'max-block-size', 'max-column-count',
+        'max-inline-size', 'max-block-size', 'max-column-count', 'strip',
     ]
     #root = this.attachShadow({ mode: 'closed' })
     #observer = new ResizeObserver(() => this.render())
@@ -457,6 +457,10 @@ export class Paginator extends HTMLElement {
     // BurmaReader: автопрокрутка (autoScroll) — дробное место и время последнего relocate.
     #autoScrollPos = null
     #autoScrollRelocated = 0
+    // BurmaReader: лента страниц (атрибут strip) — число колонок на экране и цель плавного сдвига.
+    #columns = 1
+    #stripTarget = null
+    #stripUntil = 0
     #locked = false // while true, prevent any further navigation
     #styles
     #styleMap = new WeakMap()
@@ -575,7 +579,7 @@ export class Paginator extends HTMLElement {
         this.#observer.observe(this.#container)
         this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
         this.#container.addEventListener('scroll', debounce(() => {
-            if (this.scrolled) {
+            if (this.scrolled || this.strip) {
                 if (this.#justAnchored) this.#justAnchored = false
                 else this.#afterScroll('scroll')
             }
@@ -652,6 +656,10 @@ export class Paginator extends HTMLElement {
             case 'max-block-size':
             case 'max-column-count':
                 this.#top.style.setProperty('--_' + name, value)
+                break
+            case 'strip':
+                // BurmaReader: из ленты в страницы — на целую страницу с началом видимого текста.
+                if (this.#view) this.#scrollToAnchor(this.#anchor)
                 break
             case 'max-inline-size':
                 // needs explicit `render()` as it doesn't necessarily resize
@@ -746,6 +754,7 @@ export class Paginator extends HTMLElement {
         }
 
         const divisor = Math.min(maxColumnCount, Math.ceil(size / maxInlineSize))
+        this.#columns = divisor
         const columnWidth = (size / divisor) - gap
         this.setAttribute('dir', rtl ? 'rtl' : 'ltr')
 
@@ -807,9 +816,43 @@ export class Paginator extends HTMLElement {
     get pages() {
         return Math.round(this.viewSize / this.size)
     }
-    // BurmaReader: автопрокрутка в режиме прокрутки (горизонтальный текст).
+    // BurmaReader: автопрокрутка в режиме прокрутки (горизонтальный текст) и в ленте.
     get canAutoScroll() {
-        return this.scrolled && !this.#vertical
+        return (this.scrolled && !this.#vertical) || this.strip
+    }
+    // BurmaReader: лента страниц — колонки идут подряд, текст сдвигается по пикселям влево
+    // (две колонки и прокрутка). Только горизонтальный текст слева направо, иначе — страницы.
+    get strip() {
+        return this.hasAttribute('strip') && !this.scrolled && !this.#vertical && !this.#rtl
+    }
+    // Пикселей сдвига ленты на пиксель прокрутки по вертикали: колонка ширины size / колонок
+    // вмещает высоту окна текста (для скорости автопрокрутки в строках).
+    get autoScrollScale() {
+        if (!this.strip) return 1
+        const height = this.#container.clientHeight
+        return height ? this.size / this.#columns / height : 1
+    }
+    #stripBounds() {
+        const min = this.size
+        return [min, Math.max(min, this.viewSize - 2 * this.size)]
+    }
+    // Ширина колонки ленты: к её границам выравниваются листание и переходы.
+    get #columnSize() {
+        return this.size / this.#columns
+    }
+    // BurmaReader: сдвиг ленты колесом на dx px, плавно; сдвиги подряд копятся. false — край раздела.
+    stripBy(dx) {
+        if (!this.#view || !this.strip) return false
+        const element = this.#container
+        const [min, max] = this.#stripBounds()
+        const current = element.scrollLeft
+        const now = performance.now()
+        const base = this.#stripTarget !== null && now < this.#stripUntil ? this.#stripTarget : current
+        if (dx > 0 ? base >= max - 1 : base <= min + 1) return false
+        this.#stripTarget = Math.max(min, Math.min(max, base + dx))
+        this.#stripUntil = now + 400
+        element.scrollTo({ left: this.#stripTarget, behavior: 'smooth' })
+        return true
     }
     // BurmaReader: сдвигает текст на dy px (может быть дробным) без анимации; false — раздел
     // кончился (дальше — next()). relocate — раз в секунду: при непрерывной прокрутке события
@@ -818,11 +861,12 @@ export class Paginator extends HTMLElement {
         if (!this.#view || !this.canAutoScroll) return false
         const element = this.#container
         const { scrollProp } = this
-        const max = this.viewSize - this.size
+        const max = this.strip ? this.#stripBounds()[1] : this.viewSize - this.size
         const current = element[scrollProp]
         // Прокрутили колесом или клавишами — дальше от нового места.
         if (this.#autoScrollPos === null || Math.abs(this.#autoScrollPos - current) > 2)
             this.#autoScrollPos = current
+        this.#stripTarget = null
         if (this.#autoScrollPos >= max - 1) return false
         this.#autoScrollPos = Math.min(max, this.#autoScrollPos + dy)
         element[scrollProp] = this.#autoScrollPos
@@ -924,6 +968,13 @@ export class Paginator extends HTMLElement {
                 : f => f
     }
     async #scrollToRect(rect, reason) {
+        // BurmaReader: в ленте — к началу колонки, а не всего экрана (без рывка при перевёрстке).
+        if (this.strip) {
+            const column = this.#columnSize
+            const [min, max] = this.#stripBounds()
+            const offset = Math.floor(rect.left / column) * column + this.size
+            return this.#scrollTo(Math.max(min, Math.min(max, offset)), reason)
+        }
         if (this.scrolled) {
             const offset = this.#getRectMapper()(rect).left - this.#margin
             return this.#scrollTo(offset, reason)
@@ -934,6 +985,7 @@ export class Paginator extends HTMLElement {
     async #scrollTo(offset, reason, smooth) {
         const element = this.#container
         const { scrollProp, size } = this
+        this.#stripTarget = null
         if (element[scrollProp] === offset) {
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
@@ -1002,7 +1054,14 @@ export class Paginator extends HTMLElement {
 
         const index = this.#index
         const detail = { reason, range, index }
-        if (this.scrolled) {
+        if (this.strip) {
+            // BurmaReader: лента — доля по пикселям, как у прокрутки (страница бывает видна частично).
+            const [min, max] = this.#stripBounds()
+            const text = max - min + this.size
+            detail.fraction = Math.max(0, Math.min(1, (this.start - min) / text))
+            detail.size = Math.max(0, Math.min(this.size / text, 1 - detail.fraction))
+        }
+        else if (this.scrolled) {
             detail.fraction = this.start / this.viewSize
             // BurmaReader: видимая доля раздела — как size у страниц. Без неё у страницы в режиме
             // прокрутки не было размера (конец = начало), и знаки на страницу делились почти на ноль.
@@ -1079,6 +1138,15 @@ export class Paginator extends HTMLElement {
                 Math.max(0, this.start - (distance ?? this.size)), null, true)
             return true
         }
+        if (this.strip) {
+            // BurmaReader: лента — на экран назад; частично видная слева колонка — целиком справа.
+            const [min] = this.#stripBounds()
+            if (this.start <= min + 1) return true
+            const column = this.#columnSize
+            const target = distance ? this.start - distance
+                : Math.ceil((this.start - this.size) / column - 0.01) * column
+            return this.#scrollTo(Math.max(min, target), 'page')
+        }
         if (this.atStart) return
         const page = this.page - 1
         return this.#scrollToPage(page, 'page', true).then(() => page <= 0)
@@ -1089,6 +1157,15 @@ export class Paginator extends HTMLElement {
             if (this.viewSize - this.end > 2) return this.#scrollTo(
                 Math.min(this.viewSize, distance ? this.start + distance : this.end), null, true)
             return true
+        }
+        if (this.strip) {
+            // BurmaReader: лента — на экран вперёд; частично видная справа колонка — целиком слева.
+            const [, max] = this.#stripBounds()
+            if (this.start >= max - 1) return true
+            const column = this.#columnSize
+            const target = distance ? this.start + distance
+                : Math.floor((this.start + this.size) / column + 0.01) * column
+            return this.#scrollTo(Math.min(max, target), 'page')
         }
         if (this.atEnd) return
         const page = this.page + 1
@@ -1115,10 +1192,17 @@ export class Paginator extends HTMLElement {
             // #goTo падал на sections[undefined], #locked оставался true, и листание вставало.
             const index = shouldGo ? this.#adjacentIndex(dir) : undefined
             if (index != null) await this.#goTo({ index, anchor: prev ? () => 1 : () => 0 })
-            if (shouldGo || !this.hasAttribute('animated')) await wait(100)
-        } finally {
+            // BurmaReader: пауза после листания держит только блокировку, а не обещание листания:
+            // анимация листания (View Transitions) ждёт обещание, и пауза задерживала её начало.
+            if (shouldGo || !this.hasAttribute('animated')) {
+                setTimeout(() => this.#locked = false, 100)
+                return
+            }
+        } catch (e) {
             this.#locked = false
+            throw e
         }
+        this.#locked = false
     }
     prev(distance) {
         return this.#turnPage(-1, distance)

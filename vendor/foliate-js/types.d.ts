@@ -22,6 +22,8 @@ export interface Section {
   linear?: string;
   cfi?: string;
   pageSpread?: string;
+  /** Адрес ссылки из документа раздела → адрес в книге. */
+  resolveHref?(href: string): string;
 }
 
 export interface Resolved {

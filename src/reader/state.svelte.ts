@@ -6,6 +6,7 @@ import '../../vendor/foliate-js/view.js';
 import type { Location, TocItem, View } from '../../vendor/foliate-js/view.js';
 import { errorText } from '../lib/errors';
 import { Dictionary } from './dictionary.svelte';
+import { Footnote } from './footnote.svelte';
 import { t } from '../lib/i18n';
 import { isApiError } from '../lib/api';
 import {
@@ -31,6 +32,7 @@ import { ReadAloud } from './speech.svelte';
 import { SessionTracker, type Turn } from './session';
 import { StatusNotice } from './status.svelte';
 import { preloadPdf } from './pdf';
+import { animatedTurn } from './turn';
 import { bookStyles, settings, styleKey, type ReaderSettings, type SettingsTab, type ThemeColors } from './settings.svelte';
 
 /** Позиция сохраняется, когда чтение замерло на это время (и при закрытии окна). */
@@ -165,9 +167,10 @@ class ReaderState {
   /** Чтение вслух. */
   readonly speech: ReadAloud = new ReadAloud(this);
   readonly dictionary = new Dictionary();
+  readonly footnote = new Footnote();
   /** Открыты панель, настройки, панель выделения или словарь: автопрокрутка ждёт. */
   get busy(): boolean {
-    return this.panel !== null || this.settingsOpen || this.popup !== null || this.dictionary.open;
+    return this.panel !== null || this.settingsOpen || this.popup !== null || this.dictionary.open || this.footnote.open;
   }
 
   view: View | null = null;
@@ -242,6 +245,13 @@ class ReaderState {
         this.speech.attach(e.detail.doc, e.detail.index);
       });
       view.addEventListener('create-overlay', (e) => this.#drawSection(e.detail.index));
+      view.addEventListener('link', (e) => {
+        const { a, href } = e.detail;
+        const mode = settings.values.footnotes;
+        if (!this.footnote.wants(a, mode)) return;
+        e.preventDefault();
+        void this.footnote.fromLink(view, a, href, mode, (target) => this.goTo(target));
+      });
       view.addEventListener('draw-annotation', (e) => {
         const highlight = this.#byCfi(e.detail.annotation.value);
         if (highlight) {
@@ -438,8 +448,8 @@ class ReaderState {
     const renderer = view?.renderer;
     if (!view || !renderer) return;
     const columns = s.columns === 2 && view.clientWidth >= s.maxWidth * WIDE_FACTOR ? 2 : 1;
-    // Анимация листания — атрибут, который читается при каждом листании: без перевёрстки.
-    renderer.toggleAttribute('animated', s.animation && !view.isFixedLayout);
+    // Анимация листания — turn.ts (View Transitions); своя анимация прокрутки foliate-js не нужна.
+    renderer.removeAttribute('animated');
     // Те же настройки повторно не применяются: это перевёрстка раздела.
     const key = `${styleKey(s, colors)}|${columns}`;
     if (this.#applied === key) return;
@@ -448,7 +458,10 @@ class ReaderState {
       renderer.setAttribute('zoom', s.zoom);
       return;
     }
-    renderer.setAttribute('flow', s.flow);
+    // Две колонки и прокрутка — лента страниц: вёрстка колонками, текст сдвигается по пикселям.
+    const strip = s.flow === 'scrolled' && columns === 2;
+    renderer.setAttribute('flow', strip ? 'paginated' : s.flow);
+    renderer.toggleAttribute('strip', strip);
     renderer.setAttribute('gap', `${s.margin}%`);
     renderer.setAttribute('margin', `${s.marginY}px`);
     renderer.setAttribute('max-inline-size', `${s.maxWidth}px`);
@@ -496,6 +509,7 @@ class ReaderState {
     // Текст под панелью уехал (листание, прокрутка, новый размер окна); заметку не теряем.
     if (this.popup && !this.popup.editing) this.popup = null;
     if (this.dictionary.open) this.dictionary.close();
+    if (this.footnote.open) this.footnote.close();
     this.auto.relocated();
     this.speech.relocated(detail);
     this.#track(detail);
@@ -548,21 +562,42 @@ class ReaderState {
   }
   turnPage = (forward: boolean, distance?: number) => {
     this.barsShown = false;
-    return this.#go('turn', () => (forward ? this.view?.next(distance) : this.view?.prev(distance)));
+    const rtl = this.view?.book?.dir === 'rtl';
+    return this.#go('turn', () => this.#animate(forward !== rtl, () => (forward ? this.view?.next(distance) : this.view?.prev(distance))));
   };
+  /** Листание страницами — с анимацией из настроек; прокрутка и лента — без неё. */
+  #animate(fromRight: boolean, turn: () => Promise<unknown> | void | undefined): Promise<unknown> | void | undefined {
+    const s = settings.values;
+    const paged = this.fixedLayout || (s.flow === 'paginated' && !this.view?.renderer?.hasAttribute('strip'));
+    return paged && s.animation !== 'none' ? animatedTurn(s, fromRight, turn) : turn();
+  }
   next = () => void this.turnPage(true);
   prev = () => void this.turnPage(false);
   goLeft = () => {
     this.barsShown = false;
-    void this.#go('turn', () => this.view?.goLeft());
+    void this.#go('turn', () => this.#animate(false, () => this.view?.goLeft()));
   };
   goRight = () => {
     this.barsShown = false;
-    void this.#go('turn', () => this.view?.goRight());
+    void this.#go('turn', () => this.#animate(true, () => this.view?.goRight()));
   };
   back = () => void this.#go('jump', () => this.view?.history.back());
   forward = () => void this.#go('jump', () => this.view?.history.forward());
   goTo = (target: string) => void this.#go('jump', () => this.view?.goTo(target));
+
+  /** Ссылка внутри окна сноски. */
+  footnoteLink(raw: string): void {
+    const view = this.view;
+    if (!view || !raw) return;
+    void this.footnote.fromInner(view, raw, (target) => this.goTo(target), (href) => void globalThis.open(href, '_blank'));
+  }
+
+  /** «Перейти к сноске в тексте»: обычный переход, «Назад» вернёт к месту чтения. */
+  footnoteGo(): void {
+    const href = this.footnote.href;
+    this.footnote.close();
+    if (href) this.goTo(href);
+  }
   /** Следующая и предыдущая глава — по оглавлению; без оглавления — соседний раздел книги. */
   nextChapter = () => this.#chapter(1);
   prevChapter = () => this.#chapter(-1);
@@ -868,6 +903,7 @@ export const reader = new ReaderState();
   auto: () => reader.auto,
   speech: () => reader.speech,
   dictionary: () => reader.dictionary,
+  footnote: () => reader.footnote,
   settings: () => settings,
   panel: () => reader.panel,
   flush: () => reader.flush(),

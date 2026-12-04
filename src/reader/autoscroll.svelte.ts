@@ -182,7 +182,9 @@ export class AutoScroll {
     if (!this.#canScroll()) return this.#run();
     const { autoScrollLines, fontSize, lineHeight } = settings.values;
     // Скорость, px в мс, и время на физический пиксель.
-    const speed = (autoScrollLines * fontSize * lineHeight) / 60_000;
+    // В ленте страниц (две колонки) текст идёт по горизонтали: строка — доля ширины колонки.
+    const scale = this.#host.view?.renderer.autoScrollScale ?? 1;
+    const speed = (autoScrollLines * fontSize * lineHeight * scale) / 60_000;
     const step = 1 / (devicePixelRatio || 1) / speed;
     const dt = this.#lastFrame ? Math.min(Math.max(MAX_FRAME_MS, 2 * step), time - this.#lastFrame) : 0;
     this.#lastFrame = time;

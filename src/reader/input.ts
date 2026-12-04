@@ -172,6 +172,11 @@ export function onWheel(e: WheelEvent): void {
     if (!reader.fixedLayout) changeFontSize(e.deltaY < 0 ? 1 : -1);
     return;
   }
+  const renderer = reader.view?.renderer;
+  if (!reader.fixedLayout && renderer?.strip) {
+    stripWheel(e, renderer);
+    return;
+  }
   if (!paginated() || scrollsInside(e.deltaY)) return;
   e.preventDefault();
   if (!settings.values.wheel) return;
@@ -185,11 +190,28 @@ export function onWheel(e: WheelEvent): void {
   wheelPausedUntil = now + WHEEL_PAUSE_MS;
 }
 
+/**
+ * Лента страниц (две колонки и прокрутка): колесо сдвигает текст по пикселям; у края раздела —
+ * следующий раздел, как у прокрутки. «Листать колесом» здесь не нужно: колесо — та же прокрутка.
+ */
+function stripWheel(e: WheelEvent, renderer: { stripBy?(dx: number): boolean }): void {
+  e.preventDefault();
+  const now = performance.now();
+  if (now < wheelPausedUntil) return;
+  const raw = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+  // deltaMode 1 — строки, 2 — страницы.
+  const delta = raw * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? innerWidth : 1);
+  if (!delta || renderer.stripBy?.(delta)) return;
+  void reader.turnPage(delta > 0);
+  wheelPausedUntil = now + WHEEL_PAUSE_MS;
+}
+
 export function onKey(e: KeyboardEvent): void {
   reader.session.input();
   const target = e.target as Element | null;
   if (e.key === 'Escape') {
     if (reader.dictionary.open) reader.dictionary.close();
+    else if (reader.footnote.open) reader.footnote.close();
     else if (reader.popup) reader.closePopup(true);
     else if (reader.settingsOpen) reader.settingsOpen = false;
     else if (reader.panel) reader.panel = null;
@@ -232,6 +254,10 @@ export function closeOverlays(target: Element | null, onPage: boolean): void {
   }
   if (reader.dictionary.open && !target?.closest?.('.dictionary-card')) {
     reader.dictionary.close();
+    closed = true;
+  }
+  if (reader.footnote.open && !target?.closest?.('.footnote-popup')) {
+    reader.footnote.close();
     closed = true;
   }
   if (reader.popup && !target?.closest?.('.highlight-popup')) {

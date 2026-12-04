@@ -20,6 +20,7 @@
   import BookmarkList from './BookmarkList.svelte';
   import HighlightList from './HighlightList.svelte';
   import DictionaryCard from './DictionaryCard.svelte';
+  import FootnotePopup from './FootnotePopup.svelte';
   import HighlightPopup from './HighlightPopup.svelte';
   import AutoScrollBar from './AutoScrollBar.svelte';
   import ReadAloudBar from './ReadAloudBar.svelte';
@@ -295,6 +296,7 @@
     {/if}
     <HighlightPopup />
     <DictionaryCard />
+    <FootnotePopup />
     <AutoScrollBar />
     <ReadAloudBar />
     <StatusNotice />

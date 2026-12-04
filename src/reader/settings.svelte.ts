@@ -25,6 +25,10 @@ export interface StatusItems {
 
 export const STATUS_ITEMS = ['chapter', 'slider', 'position', 'chapterTime', 'bookTime', 'clock'] as const;
 
+/** Анимация листания: нет, сдвиг, наплыв новой страницы поверх старой, растворение. */
+export const TURN_ANIMATIONS = ['none', 'slide', 'cover', 'fade'] as const;
+export type TurnAnimation = (typeof TURN_ANIMATIONS)[number];
+
 export interface ReaderSettings {
   /** auto — как тема программы (светлая или тёмная). */
   theme: ThemeChoice;
@@ -53,8 +57,14 @@ export interface ReaderSettings {
   /** 2 — две колонки, если окно достаточно широкое. */
   columns: 1 | 2;
   flow: 'paginated' | 'scrolled';
-  /** Страница сдвигается при листании (300 мс). */
-  animation: boolean;
+  /** Анимация листания (клавиши, щелчок, колесо, автолистание). */
+  animation: TurnAnimation;
+  /** Длительность анимации листания, мс. */
+  animationMs: number;
+  /** linear — равномерно, ease — с замедлением к концу. */
+  animationEase: 'linear' | 'ease';
+  /** Ссылка на сноску: текст во всплывающем окне или переход к сноске. */
+  footnotes: 'popup' | 'jump';
   /** Панели прячутся, пока читаешь, и появляются у края окна. */
   autoHideBars: boolean;
   /** Масштаб страниц PDF. */
@@ -98,7 +108,10 @@ export const DEFAULTS: ReaderSettings = {
   maxWidth: 760,
   columns: 2,
   flow: 'paginated',
-  animation: false,
+  animation: 'none',
+  animationMs: 250,
+  animationEase: 'ease',
+  footnotes: 'popup',
   autoHideBars: false,
   zoom: 'fit-page',
   status: { chapter: true, slider: true, position: true, chapterTime: true, bookTime: true, clock: false },
@@ -123,6 +136,7 @@ export const LIMITS = {
   marginY: { min: 8, max: 120, step: 4 },
   maxWidth: { min: 400, max: 1600, step: 20 },
   brightness: { min: 30, max: 100, step: 5 },
+  animationMs: { min: 100, max: 600, step: 25 },
   autoScrollLines: { min: 2, max: 120, step: 1 },
   autoTurnSeconds: { min: 3, max: 300, step: 1 },
   ttsRate: { min: 0.5, max: 3, step: 0.1 },
@@ -142,10 +156,10 @@ export const FONTS = ['Georgia', 'Cambria', 'Constantia', 'Palatino Linotype', '
 export type SettingsTab = 'text' | 'page' | 'colors' | 'speech' | 'controls';
 export const TAB_FIELDS: Record<SettingsTab, readonly (keyof ReaderSettings)[]> = {
   text: ['font', 'fontSize', 'lineHeight', 'weight', 'indent', 'spacing', 'justify', 'hyphenate'],
-  page: ['margin', 'marginY', 'maxWidth', 'columns', 'flow', 'animation', 'autoHideBars', 'zoom', 'status'],
+  page: ['margin', 'marginY', 'maxWidth', 'columns', 'flow', 'animation', 'animationMs', 'animationEase', 'autoHideBars', 'zoom', 'status'],
   colors: ['theme', 'custom', 'brightness'],
   speech: ['ttsVoices', 'ttsRate', 'ttsVolume'],
-  controls: ['zones', 'keys', 'wheel', 'wheelInvert'],
+  controls: ['zones', 'keys', 'wheel', 'wheelInvert', 'footnotes'],
 };
 
 export interface ThemeColors {
@@ -223,7 +237,11 @@ function load(): ReaderSettings {
     maxWidth: clamp(saved.maxWidth, LIMITS.maxWidth, DEFAULTS.maxWidth),
     columns: pick(saved.columns, [1, 2] as const, DEFAULTS.columns),
     flow: pick(saved.flow, ['paginated', 'scrolled'] as const, DEFAULTS.flow),
-    animation: bool(saved.animation, DEFAULTS.animation),
+    // Раньше анимация была галочкой (сдвиг страницы).
+    animation: saved.animation === true ? 'slide' : pick(saved.animation, TURN_ANIMATIONS, DEFAULTS.animation),
+    animationMs: Math.round(clamp(saved.animationMs, LIMITS.animationMs, DEFAULTS.animationMs)),
+    animationEase: pick(saved.animationEase, ['linear', 'ease'] as const, DEFAULTS.animationEase),
+    footnotes: pick(saved.footnotes, ['popup', 'jump'] as const, DEFAULTS.footnotes),
     autoHideBars: bool(saved.autoHideBars, DEFAULTS.autoHideBars),
     zoom: pick(saved.zoom, ['fit-page', 'fit-width'] as const, DEFAULTS.zoom),
     status: loadStatus(saved.status),
